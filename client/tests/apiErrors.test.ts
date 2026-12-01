@@ -23,6 +23,32 @@ test('non-JSON proxy errors retain status and show a useful message', async (): 
   }
 })
 
+test('resource listing follows the next cursor with the original filter and cancellation signal', async (): Promise<void> => {
+  const seen: URLSearchParams[] = []
+  const controller = new AbortController()
+  const firstId: string = '000000000000000000000001'
+  const lastId: string = '000000000000000000000002'
+  const fetchMock = mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit): Promise<Response> => {
+    assert.equal(options?.signal, controller.signal)
+    const query: URLSearchParams = new URL(url, 'http://localhost').searchParams
+    seen.push(query)
+    return seen.length === 1
+      ? Response.json([{ id: firstId }], { headers: { 'X-Next-Cursor': firstId } })
+      : Response.json([{ id: lastId }])
+  })
+
+  try {
+    const resources = await fetchResources('ROOM', controller.signal)
+    assert.deepEqual(resources.map((resource): string => resource.id), [firstId, lastId])
+    assert.equal(seen.length, 2)
+    assert.equal(seen[0]?.get('limit'), '100')
+    assert.equal(seen[1]?.get('type'), 'ROOM')
+    assert.equal(seen[1]?.get('after'), firstId)
+  } finally {
+    fetchMock.mock.restore()
+  }
+})
+
 test('booking feedback preserves exact HTTP and network error messages', (): void => {
   interface ErrorCase {
     status: number

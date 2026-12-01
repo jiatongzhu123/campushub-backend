@@ -7,6 +7,69 @@ servers:
   - url: http://localhost:3000/api/v1
 security: []
 paths:
+  /auth/login:
+    post:
+      summary: Sign in with a provisioned account
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [userId, password]
+              properties:
+                userId:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  pattern: '^[A-Za-z0-9._@-]+$'
+                  not:
+                    enum: ['.', '..']
+                password:
+                  type: string
+                  format: password
+                  description: Provisioned password, at most 1024 UTF-8 bytes.
+                  minLength: 1
+                  writeOnly: true
+      responses:
+        '200':
+          description: An access token for the authenticated account. The response uses Cache-Control no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthSession'
+        '400':
+          description: Invalid sign-in request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: The account or password is incorrect.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedBodyEncoding'
+        '429':
+          description: Sign-in rate or concurrency limit reached.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/UnexpectedError'
+
   /resources:
     get:
       summary: List campus resources
@@ -33,9 +96,14 @@ paths:
               - 'true'
               - 'false'
           example: 'false'
+        - $ref: '#/components/parameters/ListLimit'
+        - $ref: '#/components/parameters/ListAfter'
       responses:
         '200':
-          description: Resources matching the optional type and availability filters.
+          description: Resources matching the filters, paginated only when limit is provided.
+          headers:
+            X-Next-Cursor:
+              $ref: '#/components/headers/NextCursor'
           content:
             application/json:
               schema:
@@ -43,7 +111,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/Resource'
         '400':
-          description: Invalid type or isAvailable filter value.
+          description: Invalid or unexpected query parameter or repeated scalar filter.
           content:
             application/json:
               schema:
@@ -59,17 +127,20 @@ paths:
     post:
       summary: Create a reservation
       operationId: createReservation
+      security:
+        - bearerAuth: []
       description: >-
         A PENDING or CONFIRMED reservation for the same resource blocks an overlapping
         time slot. CANCELLED reservations do not block bookings, and adjacent time
-        slots are allowed. The conflict check and creation are separate database
-        operations, so simultaneous requests can still create overlapping reservations.
+        slots are allowed. The resource must exist and be available. Concurrent
+        bookings for the same resource are serialized in MongoDB. Ownership
+        comes from the authenticated account.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Reservation'
+              $ref: '#/components/schemas/CreateReservation'
       responses:
         '201':
           description: Reservation created.
@@ -78,17 +149,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/Reservation'
         '400':
-          description: Invalid request data, malformed JSON, or an invalid time range.
+          description: Invalid request data, malformed JSON, unexpected fields, or an invalid time range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The requested resource does not exist.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: The requested time slot overlaps a PENDING or CONFIRMED reservation for the same resource.
+          description: An active reservation overlaps the time slot, or the resource is unavailable.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedBodyEncoding'
         '500':
           description: Unexpected server error.
           content:
@@ -100,18 +185,25 @@ paths:
     get:
       summary: List a user's reservations
       operationId: listUserReservations
-      description: Returns all reservations for the user, including PENDING, CONFIRMED, and CANCELLED.
+      security:
+        - bearerAuth: []
+      description: Lists the authenticated account's PENDING, CONFIRMED, and CANCELLED reservations.
       parameters:
         - name: userId
           in: path
-          description: ID of the user whose reservations are requested.
+          description: Must match the authenticated account's user ID.
           required: true
           schema:
             type: string
             minLength: 1
+        - $ref: '#/components/parameters/ListLimit'
+        - $ref: '#/components/parameters/ListAfter'
       responses:
         '200':
-          description: All of the user's reservations, or an empty array when none exist.
+          description: The account's reservations, paginated only when limit is provided. An empty array means no matches.
+          headers:
+            X-Next-Cursor:
+              $ref: '#/components/headers/NextCursor'
           content:
             application/json:
               schema:
@@ -119,11 +211,15 @@ paths:
                 items:
                   $ref: '#/components/schemas/Reservation'
         '400':
-          description: Invalid user ID.
+          description: Invalid user ID, invalid URL encoding, or invalid pagination parameters.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           description: Unexpected server error.
           content:
@@ -135,8 +231,10 @@ paths:
     patch:
       summary: Cancel a reservation
       operationId: cancelReservation
+      security:
+        - bearerAuth: []
       description: >-
-        Atomically changes a PENDING or CONFIRMED reservation to CANCELLED.
+        Atomically changes the owner's PENDING or CONFIRMED reservation to CANCELLED.
         Repeating the request for an already CANCELLED reservation returns that
         reservation with HTTP 200. Cancellation leaves its time slot available
         for new bookings.
@@ -161,8 +259,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
         '404':
-          description: No reservation exists with this ID.
+          description: The reservation is absent or is outside the authenticated account.
           content:
             application/json:
               schema:
@@ -175,7 +275,103 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ListLimit:
+      name: limit
+      in: query
+      description: >-
+        Opt into a page of at most 100 records. Omitting limit and after keeps the
+        full array on success. Both modes have a five-second database execution budget.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+    ListAfter:
+      name: after
+      in: query
+      description: Use the preceding X-Next-Cursor value with the same filters and limit.
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{24}$'
+  headers:
+    NextCursor:
+      description: Present when another page exists. Page order is ascending reservation or resource ID.
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{24}$'
+  responses:
+    Unauthenticated:
+      description: A valid bearer access token is required.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: The requested user ID is outside the authenticated account.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    PayloadTooLarge:
+      description: The request body exceeds 16 KiB.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedBodyEncoding:
+      description: The request body charset or encoding is unsupported.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnexpectedError:
+      description: Unexpected server error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    AuthSession:
+      type: object
+      required: [userId, accessToken, expiresIn]
+      properties:
+        userId:
+          type: string
+        accessToken:
+          type: string
+          description: Short-lived bearer JWT.
+        expiresIn:
+          type: integer
+          description: Access token lifetime in seconds.
+          example: 900
+
+    CreateReservation:
+      type: object
+      additionalProperties: false
+      required: [resourceId, userId, startTime, endTime]
+      properties:
+        resourceId:
+          $ref: '#/components/schemas/Reservation/properties/resourceId'
+        userId:
+          type: string
+          description: Compatibility field that must match the authenticated account.
+          minLength: 1
+          maxLength: 128
+        startTime:
+          $ref: '#/components/schemas/Reservation/properties/startTime'
+        endTime:
+          $ref: '#/components/schemas/Reservation/properties/endTime'
+
     Resource:
       type: object
       required:
@@ -226,11 +422,13 @@ components:
         startTime:
           type: string
           format: date-time
+          maxLength: 64
           description: Valid calendar date and time with seconds and an explicit timezone.
           pattern: '^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$'
         endTime:
           type: string
           format: date-time
+          maxLength: 64
           description: Valid calendar date and time with seconds and an explicit timezone; must be later than startTime.
           pattern: '^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$'
         status:

@@ -52,11 +52,81 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Build backend
+        run: npm run build
+
       - name: Record Jest failure state
         id: jest_state
         if: ${{ always() }}
         shell: bash
         run: echo "failed=${{ steps.jest_diagnostic.outcome == 'failure' }}" >> "$GITHUB_OUTPUT"
+
+  security:
+    name: Security (${{ matrix.package }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: backend
+            directory: .
+          - package: frontend
+            directory: client
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit all dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/npm-audit.json"
+          registry_log="$RUNNER_TEMP/npm-audit-registry.log"
+          audit_status=0
+          npm audit --json --audit-level=high --include=dev --offline=false \
+            --registry=https://registry.npmjs.org/ --loglevel=http \
+            >"$report" 2>"$registry_log" || audit_status=$?
+          cat "$registry_log" "$report"
+          if [ "$audit_status" -ne 0 ]; then
+            exit "$audit_status"
+          fi
+          if ! grep -Eq '^npm http fetch POST 200 https://registry\.npmjs\.org/-/npm/v1/security/(advisories/bulk|audits/quick)( |$)' "$registry_log"; then
+            echo "No successful live npm advisory response."
+            exit 1
+          fi
+          node - "$report" <<'NODE'
+          const { error, metadata } = require(process.argv[2]);
+          const counts = metadata?.vulnerabilities;
+          if (error || counts?.high !== 0 || counts?.critical !== 0) {
+            console.error("The audit lacks a valid result or contains high or critical findings.");
+            process.exitCode = 1;
+          }
+          NODE
+
+      - name: Lint frontend
+        if: matrix.package == 'frontend'
+        run: npm run lint
+
+      - name: Test frontend
+        if: matrix.package == 'frontend'
+        run: npm test
+
+      - name: Build frontend
+        if: matrix.package == 'frontend'
+        run: npm run build
 
   auto-fix:
     needs: ci

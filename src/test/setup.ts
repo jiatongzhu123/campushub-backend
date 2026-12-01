@@ -1,13 +1,15 @@
 import mongoose = require("mongoose");
 import os = require("node:os");
 import mongodbMemoryServer = require("mongodb-memory-server");
+import reservationModelModule = require("../models/Reservation.model");
+import resourceModelModule = require("../models/Resource.model");
 
-const { MongoMemoryServer } = mongodbMemoryServer;
+const { MongoMemoryReplSet } = mongodbMemoryServer;
 
 // Clear any developer or CI URI before Jest evaluates a test module.
 delete process.env.MONGODB_URI;
 
-let mongoServer: InstanceType<typeof MongoMemoryServer> | undefined;
+let mongoServer: InstanceType<typeof MongoMemoryReplSet> | undefined;
 let mongoUri: string | undefined;
 let ownedConnection: mongoose.Connection | undefined;
 let ownedClient: ReturnType<mongoose.Connection["getClient"]> | undefined;
@@ -59,7 +61,7 @@ beforeAll(async (): Promise<void> => {
   }
 
   try {
-    mongoServer = await MongoMemoryServer.create();
+    mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     mongoUri = mongoServer.getUri(testDatabaseName);
     process.env.MONGODB_URI = mongoUri;
 
@@ -69,6 +71,7 @@ beforeAll(async (): Promise<void> => {
     ownedClient = ownedConnection.getClient();
     ownedDatabase = ownedConnection.db;
     assertOwnedConnection();
+    await Promise.all([reservationModelModule.ReservationModel.init(), resourceModelModule.ResourceModel.init()]);
   } catch (error: unknown) {
     try {
       if (isOwnedResourceConnection()) {
@@ -94,7 +97,11 @@ beforeAll(async (): Promise<void> => {
 
 afterEach(async (): Promise<void> => {
   if (ownedClient !== undefined) {
-    await assertOwnedConnection().dropDatabase();
+    assertOwnedConnection();
+    const collections = await ownedDatabase?.collections() ?? [];
+    for (const collection of collections) {
+      await collection.deleteMany({});
+    }
   } else if (mongoose.connection.readyState !== 0) {
     throw new Error("Refusing to clean up an unowned MongoDB connection after Jest setup failed.");
   }

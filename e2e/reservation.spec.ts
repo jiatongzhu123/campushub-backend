@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { APIRequestContext, APIResponse, Page, Response, TestInfo } from "@playwright/test";
-import type { ReservationResponse, Resource } from "../shared/types/api";
+import type { AuthSession, ReservationResponse, Resource } from "../shared/types/api";
 
 interface ResourceNames {
   room: string;
@@ -84,10 +84,25 @@ async function selectResource(page: Page, name: string): Promise<void> {
   await expect(card.getByRole("button", { name: "Selected" })).toBeVisible();
 }
 
-async function enterUser(page: Page, userId: string): Promise<void> {
+function testPassword(): string {
+  const password: string | undefined = process.env.CAMPUSHUB_E2E_PASSWORD;
+  if (password === undefined) {
+    throw new Error("Missing isolated Playwright credentials.");
+  }
+  return password;
+}
+
+async function enterUser(page: Page, userId: string): Promise<AuthSession> {
   await page.getByLabel("User ID", { exact: true }).fill(userId);
-  await page.getByRole("button", { name: "Use this ID" }).click();
-  await expect(page.getByText(`Viewing bookings for ${userId}`)).toBeVisible();
+  await page.getByLabel("Password", { exact: true }).fill(testPassword());
+  const loginResponse: Promise<Response> = page.waitForResponse(
+    (response: Response): boolean => response.url().endsWith("/api/v1/auth/login"),
+  );
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const response: Response = await loginResponse;
+  expect(response.status()).toBe(200);
+  await expect(page.getByText(`Signed in as ${userId}`)).toBeVisible();
+  return (await response.json()) as AuthSession;
 }
 
 async function enterWindow(page: Page, window: BookingWindow): Promise<void> {
@@ -95,8 +110,10 @@ async function enterWindow(page: Page, window: BookingWindow): Promise<void> {
   await page.getByLabel("End date and time").fill(window.endValue);
 }
 
-async function reservationsForUser(request: APIRequestContext, userId: string): Promise<unknown> {
-  const response: APIResponse = await request.get(`/api/v1/reservations/user/${encodeURIComponent(userId)}`);
+async function reservationsForUser(request: APIRequestContext, session: AuthSession): Promise<unknown> {
+  const response: APIResponse = await request.get(`/api/v1/reservations/user/${encodeURIComponent(session.userId)}`, {
+    headers: { Authorization: "Bearer " + session.accessToken },
+  });
   expect(response.status()).toBe(200);
   return response.json() as Promise<unknown>;
 }
@@ -110,7 +127,7 @@ test("student reserves an available study room", async ({ page, request }: Brows
   await page.getByRole("group", { name: "Filter resources by type" })
     .getByRole("button", { name: "Rooms" }).click();
   await selectResource(page, resource.name);
-  await enterUser(page, userId);
+  const session: AuthSession = await enterUser(page, userId);
   await enterWindow(page, window);
 
   const createResponsePromise: Promise<Response> = page.waitForResponse(
@@ -140,9 +157,11 @@ test("student reserves an available study room", async ({ page, request }: Brows
   }, window);
   await expect(bookingCard).toContainText(expectedTimeRange);
 
-  expect(await reservationsForUser(request, userId)).toEqual([
+  expect(await reservationsForUser(request, session)).toEqual([
     expect.objectContaining({ id: created.id, resourceId: resource.id, userId, status: "PENDING" }),
   ]);
+  await bookingCard.getByRole("button", { name: "Cancel reservation" }).click();
+  await expect(bookings.getByText("CANCELLED", { exact: true })).toBeVisible();
 });
 
 test("student receives a double-booking conflict for a 3D printer", async ({ page, request }: BrowserFixtures, testInfo: TestInfo): Promise<void> => {
@@ -151,7 +170,13 @@ test("student receives a double-booking conflict for a 3D printer", async ({ pag
   const secondUserId: string = `second-printer-student-${testInfo.project.name}`;
   const window: BookingWindow = await tomorrowWindow(page, 14);
 
+  const initialLogin: APIResponse = await request.post("/api/v1/auth/login", {
+    data: { userId: existingUserId, password: testPassword() },
+  });
+  expect(initialLogin.status()).toBe(200);
+  const initialSession: AuthSession = (await initialLogin.json()) as AuthSession;
   const initialResponse: APIResponse = await request.post("/api/v1/reservations", {
+    headers: { Authorization: "Bearer " + initialSession.accessToken },
     data: {
       resourceId: resource.id,
       userId: existingUserId,
@@ -170,7 +195,7 @@ test("student receives a double-booking conflict for a 3D printer", async ({ pag
   await page.getByRole("group", { name: "Filter resources by type" })
     .getByRole("button", { name: "Equipment" }).click();
   await selectResource(page, resource.name);
-  await enterUser(page, secondUserId);
+  const secondSession: AuthSession = await enterUser(page, secondUserId);
   await enterWindow(page, window);
 
   const conflictResponsePromise: Promise<Response> = page.waitForResponse(
@@ -187,10 +212,10 @@ test("student receives a double-booking conflict for a 3D printer", async ({ pag
   await expect(page.getByRole("alert").getByText(
     "This resource is already reserved for that time window. Choose different times and try again.",
   )).toBeVisible();
-  await expect(page.getByText("No bookings found for this demo user ID.")).toBeVisible();
+  await expect(page.getByText("You have no bookings.")).toBeVisible();
 
-  expect(await reservationsForUser(request, secondUserId)).toEqual([]);
-  expect(await reservationsForUser(request, existingUserId)).toEqual([
+  expect(await reservationsForUser(request, secondSession)).toEqual([]);
+  expect(await reservationsForUser(request, initialSession)).toEqual([
     expect.objectContaining({ resourceId: resource.id, userId: existingUserId, status: "PENDING" }),
   ]);
 });

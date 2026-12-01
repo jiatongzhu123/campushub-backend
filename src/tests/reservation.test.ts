@@ -3,14 +3,15 @@ import http = require("node:http");
 import nodeTest = require("node:test");
 import express = require("express");
 import mongoose = require("mongoose");
-import handleMalformedJson = require("../middleware/json-error.middleware");
-import errorHandler = require("../middleware/errorHandler");
 import reservationModelModule = require("../models/Reservation.model");
-import reservationRouter = require("../routes/reservation.routes");
+import createApp = require("../createApp");
+import createAuthFixture = require("../test/authFixtures");
+import stubBookingStorage = require("./bookingStorageFixture");
 import type { Reservation } from "../types/reservation";
 
 const { ReservationModel } = reservationModelModule;
 const { mock, test } = nodeTest;
+const authFixture = createAuthFixture(["student-1", "student-10", "missing-user"]);
 
 type ReservationRecord = InstanceType<typeof ReservationModel>;
 
@@ -50,6 +51,8 @@ test("POST /api/v1/reservations checks active overlaps and validates input", asy
   const queries: ConflictFilter[] = [];
   let failLookup: boolean = false;
 
+  stubBookingStorage(context);
+
   const execMock = mock.method(
     mongoose.Query.prototype,
     "exec",
@@ -87,11 +90,7 @@ test("POST /api/v1/reservations checks active overlaps and validates input", asy
     saveMock.mock.restore();
   });
 
-  const app: express.Express = express();
-  app.use(express.json());
-  app.use(handleMalformedJson);
-  app.use("/api/v1", reservationRouter);
-  app.use(errorHandler);
+  const app: express.Express = createApp(authFixture.configuration);
   const server: http.Server = await new Promise<http.Server>((resolve, reject): void => {
     const listeningServer: http.Server = app.listen(0, "127.0.0.1", (): void => {
       resolve(listeningServer);
@@ -121,7 +120,7 @@ test("POST /api/v1/reservations checks active overlaps and validates input", asy
   async function post(body: unknown): Promise<HttpResult> {
     const response: Response = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", Authorization: authFixture.authorization("student-1") },
       body: JSON.stringify(body),
     });
     return {
@@ -201,7 +200,7 @@ test("POST /api/v1/reservations checks active overlaps and validates input", asy
   await expectError(booking("invalid-id", at("18:00"), at("17:00")), 400, "VALIDATION_ERROR", resourceIdMessage);
   const malformedResponse: Response = await fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", Authorization: authFixture.authorization("student-1") },
     body: '{"resourceId":',
   });
   assert.equal(malformedResponse.status, 400);
@@ -266,6 +265,7 @@ test("GET /api/v1/reservations/user/:userId returns every status for the exact u
       }
       const filter: Record<string, unknown> = this.getFilter();
       assert.deepEqual(Object.keys(filter), ["userId"]);
+      assert.equal(this.getOptions().maxTimeMS, 5000);
       const userId: unknown = filter.userId;
       assert.ok(typeof userId === "string");
       queriedUsers.push(userId);
@@ -276,9 +276,7 @@ test("GET /api/v1/reservations/user/:userId returns every status for the exact u
   );
   context.after((): void => execMock.mock.restore());
 
-  const app: express.Express = express();
-  app.use("/api/v1", reservationRouter);
-  app.use(errorHandler);
+  const app: express.Express = createApp(authFixture.configuration);
   const server: http.Server = await new Promise<http.Server>((resolve, reject): void => {
     const listeningServer: http.Server = app.listen(0, "127.0.0.1", (): void => {
       resolve(listeningServer);
@@ -301,8 +299,10 @@ test("GET /api/v1/reservations/user/:userId returns every status for the exact u
   assert.ok(address !== null && typeof address !== "string");
   const baseUrl: string = `http://127.0.0.1:${address.port}/api/v1/reservations/user`;
 
-  async function get(userId: string): Promise<{ status: number; body: unknown }> {
-    const response: Response = await fetch(`${baseUrl}/${encodeURIComponent(userId)}`);
+  async function get(userId: string, authenticatedUserId: string = userId): Promise<{ status: number; body: unknown }> {
+    const response: Response = await fetch(`${baseUrl}/${encodeURIComponent(userId)}`, {
+      headers: { Authorization: authFixture.authorization(authenticatedUserId) },
+    });
     return { status: response.status, body: await response.json() };
   }
 
@@ -338,7 +338,7 @@ test("GET /api/v1/reservations/user/:userId returns every status for the exact u
   assert.deepEqual(empty.body, []);
   assert.deepEqual(queriedUsers, ["student-1", "student-10", "missing-user"]);
 
-  const invalid = await get(" ");
+  const invalid = await get(" ", "student-1");
   assert.equal(invalid.status, 400);
   assert.equal((invalid.body as Record<string, unknown>).code, "VALIDATION_ERROR");
   assert.deepEqual(invalid.body, {

@@ -8,6 +8,7 @@ interface Feedback {
 }
 
 interface CreateReservationOptions {
+  accessToken: string | undefined
   onSuccess: () => void
   onMountedSuccess?: () => void
 }
@@ -22,6 +23,9 @@ interface CreateReservationResult {
 
 export function bookingErrorMessage(cause: unknown): string {
   if (cause instanceof CampusHubApiError) {
+    if (cause.code === 'RESOURCE_UNAVAILABLE') {
+      return cause.message
+    }
     if (cause.status === 409) {
       return 'This resource is already reserved for that time window. Choose different times and try again.'
     }
@@ -41,6 +45,7 @@ export function bookingErrorMessage(cause: unknown): string {
 }
 
 export function useCreateReservation({
+  accessToken,
   onSuccess,
   onMountedSuccess,
 }: CreateReservationOptions): CreateReservationResult {
@@ -67,7 +72,7 @@ export function useCreateReservation({
   }
 
   async function submitReservation(payload: CreateReservationDTO): Promise<void> {
-    if (submissionInProgress.current || !isMounted.current) {
+    if (accessToken === undefined || submissionInProgress.current || !isMounted.current) {
       return
     }
     submissionInProgress.current = true
@@ -75,7 +80,7 @@ export function useCreateReservation({
     setIsSubmitting(true)
 
     try {
-      await createReservation(payload)
+      await createReservation(payload, accessToken)
       if (isMounted.current) {
         setFeedback({ kind: 'success', message: 'Booking created. It now appears in My Bookings.' })
         onMountedSuccess?.()
@@ -103,6 +108,7 @@ type ReservationLoadResult =
 
 interface ReservationsOptions {
   userId: string
+  accessToken: string | undefined
   refreshVersion: number
 }
 
@@ -130,7 +136,7 @@ export function cancellationErrorMessage(cause: unknown): string {
   return 'The reservation could not be cancelled. Please try again.'
 }
 
-export function useReservations({ userId, refreshVersion }: ReservationsOptions): ReservationsResult {
+export function useReservations({ userId, accessToken, refreshVersion }: ReservationsOptions): ReservationsResult {
   const [loadResult, setLoadResult] = useState<ReservationLoadResult | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
@@ -155,13 +161,14 @@ export function useReservations({ userId, refreshVersion }: ReservationsOptions)
 
   useEffect((): (() => void) => {
     let isCurrent: boolean = true
-    if (userId.trim().length === 0) {
+    if (accessToken === undefined) {
       return (): void => {
         isCurrent = false
       }
     }
 
-    void fetchUserReservations(userId)
+    const controller = new AbortController()
+    void fetchUserReservations(userId, accessToken, controller.signal)
       .then((result: Reservation[]): void => {
         if (isCurrent) {
           setLoadResult({ requestKey, kind: 'success', reservations: result })
@@ -179,15 +186,16 @@ export function useReservations({ userId, refreshVersion }: ReservationsOptions)
 
     return (): void => {
       isCurrent = false
+      controller.abort()
     }
-  }, [userId, requestKey])
+  }, [userId, accessToken, requestKey])
 
   function refresh(): void {
     setReloadVersion((version: number): number => version + 1)
   }
 
   function cancel(reservationId: string): void {
-    if (cancellationInProgress.current) {
+    if (accessToken === undefined || cancellationInProgress.current) {
       return
     }
     cancellationInProgress.current = true
@@ -195,7 +203,7 @@ export function useReservations({ userId, refreshVersion }: ReservationsOptions)
     setActionError(null)
     setActionSuccess(null)
 
-    void cancelReservation(reservationId)
+    void cancelReservation(reservationId, accessToken)
       .then((): void => {
         if (isMounted.current) {
           setActionSuccess('Reservation cancelled successfully.')

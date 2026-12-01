@@ -1,7 +1,10 @@
 import type { Request, Response } from "express";
 import reservationService = require("../services/reservation.service");
 import HttpError = require("../errors/HttpError");
-import type { Reservation } from "../types/reservation";
+import auth = require("../middleware/auth");
+import securityEvents = require("../middleware/securityEvents");
+import type { ListPage, Reservation } from "../types/reservation";
+import listPagination = require("./listPagination");
 
 const dateTimePattern: RegExp =
   /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
@@ -15,6 +18,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isValidDateTime(value: string): boolean {
+  if (value.length > 64) {
+    return false;
+  }
   const calendarDate: string | undefined = dateTimePattern.exec(value)?.[1];
   if (calendarDate === undefined) {
     return false;
@@ -56,9 +62,10 @@ async function createReservation(request: Request, response: Response): Promise<
     );
   }
 
+  const ownerId: string = auth.requireOwner(userId, response);
   const result = await reservationService.createReservation({
     resourceId,
-    userId,
+    userId: ownerId,
     startTime,
     endTime,
   });
@@ -79,6 +86,13 @@ async function createReservation(request: Request, response: Response): Promise<
     );
   }
 
+  if (result.kind === "resourceNotFound") {
+    throw new HttpError(404, "NOT_FOUND", "Resource not found.");
+  }
+  if (result.kind === "resourceUnavailable") {
+    throw new HttpError(409, "RESOURCE_UNAVAILABLE", "This resource is unavailable for booking.");
+  }
+  securityEvents.record("reservation_created", response);
   response.status(201).json(result.reservation);
 }
 
@@ -91,9 +105,10 @@ async function getUserReservations(
     throw new HttpError(400, "VALIDATION_ERROR", "userId must be a non-empty string.");
   }
 
-  const reservations: Reservation[] =
-    await reservationService.getReservationsForUser(userId);
-  response.status(200).json(reservations);
+  const ownerId: string = auth.requireOwner(userId, response);
+  const page: ListPage | undefined = listPagination.readPage(request.query);
+  const reservations: Reservation[] = await reservationService.getReservationsForUser(ownerId, page);
+  listPagination.sendList(response, reservations, page);
 }
 
 async function cancelReservation(request: Request, response: Response): Promise<void> {
@@ -102,14 +117,16 @@ async function cancelReservation(request: Request, response: Response): Promise<
     throw new HttpError(400, "VALIDATION_ERROR", "id must be a valid MongoDB ObjectId.");
   }
 
-  const result = await reservationService.cancelReservation(id);
+  const result = await reservationService.cancelReservation(id, auth.authenticatedUser(response));
   if (result.kind === "invalid") {
     throw new HttpError(400, "VALIDATION_ERROR", "id must be a valid MongoDB ObjectId.");
   }
   if (result.kind === "notFound") {
+    securityEvents.record("authorization_rejected", response);
     throw new HttpError(404, "NOT_FOUND", "Reservation not found.");
   }
 
+  securityEvents.record("reservation_cancelled", response);
   response.status(200).json(result.reservation);
 }
 

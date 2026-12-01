@@ -1,9 +1,10 @@
 import { defineConfig } from "@playwright/test";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 
 const baseURL: string = "http://127.0.0.1:5173";
 const runId: string = randomUUID();
+const testPassword: string = process.env.CAMPUSHUB_E2E_PASSWORD ??= randomBytes(24).toString("base64");
 
 export default defineConfig({
   testDir: "./e2e",
@@ -33,7 +34,7 @@ export default defineConfig({
       url: "http://127.0.0.1:3000/api/v1/health",
       timeout: 180_000,
       reuseExistingServer: false,
-      env: { CAMPUSHUB_E2E_RUN_ID: runId },
+      env: { CAMPUSHUB_E2E_RUN_ID: runId, CAMPUSHUB_E2E_PASSWORD: testPassword },
     },
     {
       command: "npm run dev -- --host 127.0.0.1 --port 5173 --strictPort",

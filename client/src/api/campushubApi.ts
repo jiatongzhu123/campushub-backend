@@ -1,5 +1,6 @@
 import type {
   ApiErrorResponse,
+  AuthSession,
   CreateReservationDTO,
   Reservation,
   Resource,
@@ -32,7 +33,12 @@ function isApiErrorResponse(value: unknown): value is ApiErrorResponse {
   )
 }
 
-async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
+interface JsonResponse<T> {
+  data: T
+  headers: Headers
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<JsonResponse<T>> {
   let response: Response
   try {
     response = await fetch(`${API_PREFIX}${path}`, options)
@@ -68,30 +74,64 @@ async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
     )
   }
 
-  return body as T
+  return { data: body as T, headers: response.headers }
 }
 
-export async function fetchResources(type?: string): Promise<Resource[]> {
-  const query: string = type === undefined ? '' : `?${new URLSearchParams({ type })}`
-  return requestJson<Resource[]>(`/resources${query}`)
+async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
+  const response: JsonResponse<T> = await request<T>(path, options)
+  return response.data
+}
+
+async function fetchList<T>(path: string, query: URLSearchParams, options?: RequestInit): Promise<T[]> {
+  const items: T[] = []
+  query.set('limit', '100')
+  for (;;) {
+    const response: JsonResponse<T[]> = await request<T[]>(`${path}?${query}`, options)
+    items.push(...response.data)
+    const cursor: string | null = response.headers.get('X-Next-Cursor')
+    if (cursor === null) {
+      return items
+    }
+    if (!/^[0-9a-f]{24}$/.test(cursor) || cursor <= (query.get('after') ?? '')) {
+      throw new CampusHubApiError(200, 'The CampusHub API returned an invalid list cursor.')
+    }
+    query.set('after', cursor)
+  }
+}
+
+export async function fetchResources(type?: string, signal?: AbortSignal): Promise<Resource[]> {
+  return fetchList<Resource>('/resources', new URLSearchParams(type === undefined ? {} : { type }), signal === undefined ? undefined : { signal })
+}
+
+export async function signIn(userId: string, password: string): Promise<AuthSession> {
+  return requestJson<AuthSession>('/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, password }),
+  })
 }
 
 export async function createReservation(
   payload: CreateReservationDTO,
+  accessToken: string,
 ): Promise<Reservation> {
   return requestJson<Reservation>('/reservations', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify(payload),
   })
 }
 
-export async function fetchUserReservations(userId: string): Promise<Reservation[]> {
-  return requestJson<Reservation[]>(`/reservations/user/${encodeURIComponent(userId)}`)
+export async function fetchUserReservations(userId: string, accessToken: string, signal: AbortSignal): Promise<Reservation[]> {
+  return fetchList<Reservation>(`/reservations/user/${encodeURIComponent(userId)}`, new URLSearchParams(), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    signal,
+  })
 }
 
-export async function cancelReservation(reservationId: string): Promise<Reservation> {
+export async function cancelReservation(reservationId: string, accessToken: string): Promise<Reservation> {
   return requestJson<Reservation>(`/reservations/${encodeURIComponent(reservationId)}/cancel`, {
     method: 'PATCH',
+    headers: { Authorization: `Bearer ${accessToken}` },
   })
 }

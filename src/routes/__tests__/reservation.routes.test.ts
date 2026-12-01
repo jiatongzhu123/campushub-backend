@@ -2,6 +2,7 @@ import express = require("express");
 import mongoose = require("mongoose");
 import request = require("supertest");
 import createApp = require("../../createApp");
+import createAuthFixture = require("../../test/authFixtures");
 import errorHandler = require("../../middleware/errorHandler");
 import reservationService = require("../../services/reservation.service");
 import resourceService = require("../../services/resource.service");
@@ -10,7 +11,8 @@ import resourceModelModule = require("../../models/Resource.model");
 
 const { ReservationModel } = reservationModelModule;
 const { ResourceModel } = resourceModelModule;
-const app: express.Express = createApp();
+const fixture = createAuthFixture(["student-1", "student-2", "student-10", "missing-user"]);
+const app: express.Express = createApp(fixture.configuration);
 const reservationPath: string = "/api/v1/reservations";
 const resourcePath: string = "/api/v1/resources";
 const startTime: string = "2026-10-19T10:00:00.000Z";
@@ -26,6 +28,19 @@ beforeEach(async (): Promise<void> => {
   });
   resourceId = resource._id.toString();
 });
+
+function postReservation(userId: string = "student-1"): request.Test {
+  return request(app).post(reservationPath).set("Authorization", fixture.authorization(userId));
+}
+
+function listReservations(pathUserId: string, authenticatedUserId: string = pathUserId): request.Test {
+  return request(app).get(reservationPath + "/user/" + encodeURIComponent(pathUserId))
+    .set("Authorization", fixture.authorization(authenticatedUserId));
+}
+
+function patchReservation(path: string): request.Test {
+  return request(app).patch(path).set("Authorization", fixture.authorization("student-1"));
+}
 
 function booking(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return { resourceId, userId: "student-1", startTime, endTime, ...overrides };
@@ -57,7 +72,7 @@ test("GET /api/v1/health returns the registered health response", async (): Prom
 });
 
 test("POST /reservations creates and persists a pending reservation", async (): Promise<void> => {
-  const response = await request(app).post(reservationPath).send(booking());
+  const response = await postReservation().send(booking());
   expect(response.status).toBe(201);
   expect(response.headers["content-type"]).toMatch(/application\/json/);
   expect(response.body as unknown).toEqual({
@@ -78,7 +93,7 @@ for (const scenario of [
 ]) {
   test(`POST /reservations returns 409 for ${scenario.name}`, async (): Promise<void> => {
     await seedReservation();
-    const response = await request(app).post(reservationPath).send(booking({
+    const response = await postReservation("student-2").send(booking({
       userId: "student-2", startTime: scenario.startTime, endTime: scenario.endTime,
     }));
     expectError(response, 409, "DOUBLE_BOOKING", "Resource is already reserved for this time slot.");
@@ -92,7 +107,7 @@ for (const scenario of [
 ]) {
   test(`POST /reservations allows an exactly adjacent slot ${scenario.name}`, async (): Promise<void> => {
     await seedReservation();
-    const response = await request(app).post(reservationPath).send(booking({
+    const response = await postReservation("student-2").send(booking({
       userId: "student-2", startTime: scenario.startTime, endTime: scenario.endTime,
     }));
     expect(response.status).toBe(201);
@@ -103,33 +118,33 @@ for (const scenario of [
 
 test("PATCH cancellation releases a slot for another POST", async (): Promise<void> => {
   const id: string = await seedReservation();
-  const cancelled = await request(app).patch(`${reservationPath}/${id}/cancel`);
+  const cancelled = await patchReservation(`${reservationPath}/${id}/cancel`);
   expect(cancelled.status).toBe(200);
   expect(cancelled.body as unknown).toEqual({ id, resourceId, userId: "student-1", startTime, endTime, status: "CANCELLED" });
   expect((await ReservationModel.findById(id).exec())?.status).toBe("CANCELLED");
 
-  const reused = await request(app).post(reservationPath).send(booking({ userId: "student-2" }));
+  const reused = await postReservation("student-2").send(booking({ userId: "student-2" }));
   expect(reused.status).toBe(201);
   expect(await ReservationModel.countDocuments()).toBe(2);
 });
 
-test("POST accepts an unavailable resource under the current API behavior", async (): Promise<void> => {
+test("POST rejects an unavailable resource without writing a reservation", async (): Promise<void> => {
   await ResourceModel.findByIdAndUpdate(resourceId, { isAvailable: false }).exec();
-  const response = await request(app).post(reservationPath).send(booking());
-  expect(response.status).toBe(201);
-  expect(await ReservationModel.countDocuments()).toBe(1);
+  const response = await postReservation().send(booking());
+  expectError(response, 409, "RESOURCE_UNAVAILABLE", "This resource is unavailable for booking.");
+  expect(await ReservationModel.countDocuments()).toBe(0);
 });
 
-test("POST accepts a syntactically valid missing resource under the current API behavior", async (): Promise<void> => {
+test("POST returns 404 for a missing resource without writing a reservation", async (): Promise<void> => {
   const missingId: string = new mongoose.Types.ObjectId().toString();
   expect(await ResourceModel.exists({ _id: missingId })).toBeNull();
-  const response = await request(app).post(reservationPath).send(booking({ resourceId: missingId }));
-  expect(response.status).toBe(201);
-  expect((response.body as { resourceId: string }).resourceId).toBe(missingId);
+  const response = await postReservation().send(booking({ resourceId: missingId }));
+  expectError(response, 404, "NOT_FOUND", "Resource not found.");
+  expect(await ReservationModel.countDocuments()).toBe(0);
 });
 
 test("POST returns 400 for an invalid resource ID", async (): Promise<void> => {
-  const response = await request(app).post(reservationPath).send(booking({ resourceId: "invalid-id" }));
+  const response = await postReservation().send(booking({ resourceId: "invalid-id" }));
   expectError(response, 400, "VALIDATION_ERROR", "resourceId must be a valid MongoDB ObjectId.");
   expect(await ReservationModel.countDocuments()).toBe(0);
 });
@@ -138,7 +153,7 @@ for (const field of ["resourceId", "userId", "startTime", "endTime"] as const) {
   test(`POST returns 400 when ${field} is missing`, async (): Promise<void> => {
     const body = booking();
     delete body[field];
-    const response = await request(app).post(reservationPath).send(body);
+    const response = await postReservation().send(body);
     expectError(response, 400, "VALIDATION_ERROR", "resourceId, userId, startTime, and endTime must be non-empty strings.");
     expect(await ReservationModel.countDocuments()).toBe(0);
   });
@@ -151,7 +166,7 @@ for (const scenario of [
   { name: "blank user ID", body: booking({ userId: "   " }), message: "resourceId, userId, startTime, and endTime must be non-empty strings." },
 ]) {
   test(`POST returns 400 for ${scenario.name}`, async (): Promise<void> => {
-    const response = await request(app).post(reservationPath).set("Content-Type", "application/json").send(JSON.stringify(scenario.body));
+    const response = await postReservation().set("Content-Type", "application/json").send(JSON.stringify(scenario.body));
     expectError(response, 400, "VALIDATION_ERROR", scenario.message);
     expect(await ReservationModel.countDocuments()).toBe(0);
   });
@@ -162,7 +177,7 @@ for (const scenario of [
   { name: "end before start", endTime: "2026-10-19T09:59:59.999Z" },
 ]) {
   test(`POST returns 400 for ${scenario.name}`, async (): Promise<void> => {
-    const response = await request(app).post(reservationPath).send(booking({ endTime: scenario.endTime }));
+    const response = await postReservation().send(booking({ endTime: scenario.endTime }));
     expectError(response, 400, "VALIDATION_ERROR", "endTime must be later than startTime.");
     expect(await ReservationModel.countDocuments()).toBe(0);
   });
@@ -176,14 +191,14 @@ for (const scenario of [
   { name: "invalid month", startTime: "2026-13-19T10:00:00Z" },
 ]) {
   test(`POST returns 400 for ${scenario.name}`, async (): Promise<void> => {
-    const response = await request(app).post(reservationPath).send(booking({ startTime: scenario.startTime }));
+    const response = await postReservation().send(booking({ startTime: scenario.startTime }));
     expectError(response, 400, "VALIDATION_ERROR", "startTime and endTime must be valid date-time strings.");
     expect(await ReservationModel.countDocuments()).toBe(0);
   });
 }
 
 test("POST accepts a valid explicit timezone offset and serializes UTC", async (): Promise<void> => {
-  const response = await request(app).post(reservationPath).send(booking({
+  const response = await postReservation().send(booking({
     startTime: "2026-10-19T03:00:00-07:00", endTime: "2026-10-19T04:00:00-07:00",
   }));
   expect(response.status).toBe(201);
@@ -241,7 +256,7 @@ test("GET /reservations/user/:userId returns all statuses for the exact user", a
   await ReservationModel.create({ resourceId, userId: "student-1", startTime: "2026-10-19T12:00:00Z", endTime: "2026-10-19T13:00:00Z", status: "CONFIRMED" });
   await ReservationModel.create({ resourceId, userId: "student-1", startTime: "2026-10-19T14:00:00Z", endTime: "2026-10-19T15:00:00Z", status: "CANCELLED" });
   await ReservationModel.create({ resourceId, userId: "student-10", startTime: "2026-10-19T16:00:00Z", endTime: "2026-10-19T17:00:00Z" });
-  const response = await request(app).get(`${reservationPath}/user/student-1`);
+  const response = await listReservations("student-1");
   expect(response.status).toBe(200);
   const reservations = response.body as Array<{ id: string; userId: string; status: string; resourceId: string }>;
   expect(reservations).toHaveLength(3);
@@ -253,21 +268,21 @@ test("GET /reservations/user/:userId returns all statuses for the exact user", a
   }
 });
 
-test("GET /reservations/user/:userId returns an empty array for an unknown user", async (): Promise<void> => {
-  const response = await request(app).get(`${reservationPath}/user/missing-user`);
+test("GET /reservations/user/:userId returns an empty array for an authenticated account with no reservations", async (): Promise<void> => {
+  const response = await listReservations("missing-user");
   expect(response.status).toBe(200);
   expect(response.body as unknown).toEqual([]);
 });
 
 test("GET /reservations/user/:userId rejects whitespace", async (): Promise<void> => {
-  const response = await request(app).get(`${reservationPath}/user/%20`);
+  const response = await listReservations(" ", "student-1");
   expectError(response, 400, "VALIDATION_ERROR", "userId must be a non-empty string.");
 });
 
 test("PATCH cancellation is idempotent", async (): Promise<void> => {
   const id: string = await seedReservation("CONFIRMED");
-  const first = await request(app).patch(`${reservationPath}/${id}/cancel`);
-  const second = await request(app).patch(`${reservationPath}/${id}/cancel`);
+  const first = await patchReservation(`${reservationPath}/${id}/cancel`);
+  const second = await patchReservation(`${reservationPath}/${id}/cancel`);
   expect(first.status).toBe(200);
   expect(second.status).toBe(200);
   expect(first.body as unknown).toEqual({ id, resourceId, userId: "student-1", startTime, endTime, status: "CANCELLED" });
@@ -276,23 +291,23 @@ test("PATCH cancellation is idempotent", async (): Promise<void> => {
 });
 
 test("PATCH cancellation rejects malformed IDs", async (): Promise<void> => {
-  const response = await request(app).patch(`${reservationPath}/not-an-id/cancel`);
+  const response = await patchReservation(`${reservationPath}/not-an-id/cancel`);
   expectError(response, 400, "VALIDATION_ERROR", "id must be a valid MongoDB ObjectId.");
 });
 
 test("PATCH cancellation rejects whitespace IDs", async (): Promise<void> => {
-  const response = await request(app).patch(`${reservationPath}/%20/cancel`);
+  const response = await patchReservation(`${reservationPath}/%20/cancel`);
   expectError(response, 400, "VALIDATION_ERROR", "id must be a valid MongoDB ObjectId.");
 });
 
 test("PATCH cancellation reports an unknown valid ID", async (): Promise<void> => {
   const id: string = new mongoose.Types.ObjectId().toString();
-  const response = await request(app).patch(`${reservationPath}/${id}/cancel`);
+  const response = await patchReservation(`${reservationPath}/${id}/cancel`);
   expectError(response, 404, "NOT_FOUND", "Reservation not found.");
 });
 
 test("POST rejects malformed JSON with the documented error", async (): Promise<void> => {
-  const response = await request(app).post(reservationPath).set("Content-Type", "application/json").send('{"resourceId":');
+  const response = await postReservation().set("Content-Type", "application/json").send('{"resourceId":');
   expectError(response, 400, "VALIDATION_ERROR", "Malformed JSON request body.");
 });
 
@@ -307,14 +322,14 @@ for (const failure of [
     try {
       let response: request.Response;
       if (failure.method === "post") {
-        response = await request(app).post(reservationPath).send(booking());
+        response = await postReservation().send(booking());
       } else if (failure.method === "resources") {
         response = await request(app).get(resourcePath);
       } else if (failure.method === "list") {
-        response = await request(app).get(`${reservationPath}/user/student-1`);
+        response = await listReservations("student-1");
       } else {
         const id: string = await seedReservation();
-        response = await request(app).patch(`${reservationPath}/${id}/cancel`);
+        response = await patchReservation(`${reservationPath}/${id}/cancel`);
       }
       expectError(response, 500, "INTERNAL_ERROR", "An unexpected server error occurred.");
       expect(JSON.stringify(response.body)).not.toMatch(/PRIVATE|stack/);

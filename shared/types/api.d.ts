@@ -1,6 +1,12 @@
 export type ReservationStatus = "PENDING" | "CONFIRMED" | "CANCELLED";
 export type ResourceType = "ROOM" | "EQUIPMENT" | "LAB";
 
+export interface AuthSession {
+  userId: string;
+  accessToken: string;
+  expiresIn: number;
+}
+
 export interface Resource {
   id: string;
   name: string;

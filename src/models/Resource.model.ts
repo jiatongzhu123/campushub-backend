@@ -5,6 +5,7 @@ export interface ResourceDocument {
   type: "ROOM" | "EQUIPMENT" | "LAB";
   location: string;
   isAvailable: boolean;
+  reservationVersion?: number;
 }
 
 const resourceSchema: mongoose.Schema<ResourceDocument> =
@@ -25,6 +26,10 @@ const resourceSchema: mongoose.Schema<ResourceDocument> =
     isAvailable: {
       type: Boolean,
       required: true,
+    },
+    reservationVersion: {
+      type: Number,
+      select: false,
     },
   });
 

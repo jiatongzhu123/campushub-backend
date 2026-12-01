@@ -13,3 +13,8 @@ export interface ResourceFilters {
   type?: ResourceType;
   isAvailable?: boolean;
 }
+
+export interface ListPage {
+  limit: number;
+  after?: string;
+}

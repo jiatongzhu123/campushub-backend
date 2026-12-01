@@ -1,8 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
 import HttpError = require("../errors/HttpError");
+import securityEvents = require("./securityEvents");
 import type { ErrorResponse } from "../types/reservation";
 
 function getRequestParserError(error: unknown, request: Request): HttpError | undefined {
+  if (request.route === undefined && error instanceof URIError && "status" in error && error.status === 400) {
+    return new HttpError(400, "VALIDATION_ERROR", "Invalid URL parameter.");
+  }
   if (
     request.route !== undefined ||
     !(error instanceof Error) ||
@@ -52,6 +56,9 @@ function errorHandler(
 
   const httpError: HttpError | undefined =
     error instanceof HttpError ? error : getRequestParserError(error, request);
+  if (httpError === undefined) {
+    securityEvents.record("request_failed", response);
+  }
   const body: ErrorResponse = {
     code: httpError?.code ?? "INTERNAL_ERROR",
     message: httpError?.message ?? "An unexpected server error occurred.",

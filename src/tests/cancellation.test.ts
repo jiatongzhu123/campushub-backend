@@ -2,17 +2,20 @@ import assert = require("node:assert/strict");
 import http = require("node:http");
 import nodeTest = require("node:test");
 import express = require("express");
-import errorHandler = require("../middleware/errorHandler");
 import mongoose = require("mongoose");
 import reservationModelModule = require("../models/Reservation.model");
-import reservationRouter = require("../routes/reservation.routes");
+import createApp = require("../createApp");
+import createAuthFixture = require("../test/authFixtures");
+import stubBookingStorage = require("./bookingStorageFixture");
 
 const { ReservationModel } = reservationModelModule;
 const { mock, test } = nodeTest;
+const authFixture = createAuthFixture(["pending-user", "confirmed-user", "cancelled-user", "new-user"]);
 
 type ReservationRecord = InstanceType<typeof ReservationModel>;
 
 interface CancelFilter {
+  userId: string;
   _id: mongoose.Types.ObjectId;
   status: { $in: string[] };
 }
@@ -68,6 +71,8 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
   let failUpdate: boolean = false;
   let failRead: boolean = false;
 
+  stubBookingStorage(context);
+
   const updateMock = mock.method(
     ReservationModel,
     "findOneAndUpdate",
@@ -75,7 +80,7 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
       updateCalls++;
       assert.deepEqual(filter.status, { $in: ["PENDING", "CONFIRMED"] });
       assert.deepEqual(update, { $set: { status: "CANCELLED" } });
-      assert.deepEqual(options, { new: true, runValidators: true });
+      assert.deepEqual(options, { returnDocument: "after", runValidators: true });
       return {
         exec: async (): Promise<ReservationRecord | null> => {
           if (failUpdate) {
@@ -83,7 +88,7 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
           }
           const record: ReservationRecord | undefined = records.find(
             (candidate: ReservationRecord): boolean =>
-              candidate._id.equals(filter._id) &&
+              candidate._id.equals(filter._id) && candidate.userId === filter.userId &&
               filter.status.$in.includes(candidate.status),
           );
           if (record === undefined) {
@@ -95,24 +100,23 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
       };
     }) as unknown as typeof ReservationModel.findOneAndUpdate,
   );
-  const readMock = mock.method(
-    ReservationModel,
-    "findById",
-    ((id: mongoose.Types.ObjectId) => ({
-      exec: async (): Promise<ReservationRecord | null> => {
-        readCalls++;
-        if (failRead) {
-          throw new Error("Simulated read failure");
-        }
-        return records.find((record: ReservationRecord): boolean => record._id.equals(id)) ?? null;
-      },
-    })) as unknown as typeof ReservationModel.findById,
-  );
   const conflictMock = mock.method(
     mongoose.Query.prototype,
     "exec",
     (async function (this: mongoose.Query<unknown, unknown>): Promise<ReservationRecord | null> {
-      const filter: ConflictFilter = this.getFilter() as unknown as ConflictFilter;
+      const query = this.getFilter();
+      if ("_id" in query) {
+        readCalls++;
+        if (failRead) {
+          throw new Error("Simulated read failure");
+        }
+        const filter = query as unknown as Pick<CancelFilter, "_id" | "userId"> & { status: string };
+        assert.equal(typeof filter.userId, "string");
+        assert.equal(filter.status, "CANCELLED");
+        return records.find((record: ReservationRecord): boolean =>
+          record._id.equals(filter._id) && record.userId === filter.userId && record.status === filter.status) ?? null;
+      }
+      const filter: ConflictFilter = query as unknown as ConflictFilter;
       assert.deepEqual(filter.status, { $in: ["PENDING", "CONFIRMED"] });
       return (
         records.find(
@@ -135,15 +139,11 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
   );
   context.after((): void => {
     updateMock.mock.restore();
-    readMock.mock.restore();
     conflictMock.mock.restore();
     saveMock.mock.restore();
   });
 
-  const app: express.Express = express();
-  app.use(express.json());
-  app.use("/api/v1", reservationRouter);
-  app.use(errorHandler);
+  const app: express.Express = createApp(authFixture.configuration);
   const server: http.Server = await new Promise<http.Server>((resolve, reject): void => {
     const listeningServer: http.Server = app.listen(0, "127.0.0.1", (): void => {
       resolve(listeningServer);
@@ -166,9 +166,10 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
   assert.ok(address !== null && typeof address !== "string");
   const baseUrl: string = `http://127.0.0.1:${address.port}/api/v1/reservations`;
 
-  async function patch(id: string): Promise<HttpResult> {
+  async function patch(id: string, owner: string = "pending-user"): Promise<HttpResult> {
     const response: Response = await fetch(`${baseUrl}/${encodeURIComponent(id)}/cancel`, {
       method: "PATCH",
+      headers: { Authorization: authFixture.authorization(owner) },
     });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
   }
@@ -176,7 +177,7 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
   async function post(start: string, end: string): Promise<HttpResult> {
     const response: Response = await fetch(baseUrl, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", Authorization: authFixture.authorization("new-user") },
       body: JSON.stringify({ resourceId, userId: "new-user", startTime: start, endTime: end }),
     });
     return { status: response.status, body: (await response.json()) as Record<string, unknown> };
@@ -213,7 +214,7 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
   assert.equal(reused.body.status, "PENDING");
   assert.equal(records.length, 4);
 
-  const confirmed = await patch(confirmedId);
+  const confirmed = await patch(confirmedId, "confirmed-user");
   assert.equal(confirmed.status, 200);
   assert.equal(confirmed.body.status, "CANCELLED");
   assert.equal(confirmed.body.userId, "confirmed-user");
@@ -221,7 +222,7 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
   assert.equal(confirmed.body.endTime, new Date("2026-10-19T14:00:00Z").toISOString());
   assert.equal(records[1]?.status, "CANCELLED");
 
-  const alreadyCancelled = await patch(cancelledId);
+  const alreadyCancelled = await patch(cancelledId, "cancelled-user");
   assert.equal(alreadyCancelled.status, 200);
   assert.equal(alreadyCancelled.body.status, "CANCELLED");
   assert.equal(alreadyCancelled.body.userId, "cancelled-user");
@@ -258,7 +259,7 @@ test("PATCH /api/v1/reservations/:id/cancel is idempotent and releases the slot"
   failUpdate = false;
 
   failRead = true;
-  const readFailure = await patch(cancelledId);
+  const readFailure = await patch(cancelledId, "cancelled-user");
   assert.equal(readFailure.status, 500);
   assert.equal(readFailure.body.code, "INTERNAL_ERROR");
   assert.deepEqual(readFailure.body, updateFailure.body);

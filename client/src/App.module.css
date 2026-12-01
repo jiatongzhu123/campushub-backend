@@ -45,15 +45,15 @@
 .section-caption { margin: 0; text-align: right; }
 .helper-text { margin: 0.75rem 0 1.25rem; }
 
-.demo-user-panel {
+.account-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(17rem, 28rem);
   align-items: center;
   gap: 1.5rem;
   margin-bottom: 1.25rem;
 }
-.demo-user-panel .helper-text { margin-bottom: 0; }
-.demo-user-form, .booking-form { display: flex; flex-direction: column; gap: 0.65rem; }
+.account-panel .helper-text { margin-bottom: 0; }
+.sign-in-form, .booking-form { display: flex; flex-direction: column; gap: 0.65rem; }
 .app-shell label { font-weight: 700; font-size: 0.88rem; }
 .app-shell input {
   box-sizing: border-box;
@@ -67,8 +67,8 @@
   font: inherit;
 }
 .app-shell input:focus-visible, .app-shell button:focus-visible { outline: 3px solid #5377d1; outline-offset: 2px; }
-.demo-user-controls { display: flex; gap: 0.65rem; }
-.demo-user-controls .primary-button { white-space: nowrap; }
+.account-controls { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; }
+.account-controls .secondary-button { white-space: nowrap; }
 .current-user {
   margin: 0.1rem 0 0;
   color: #526178;
@@ -189,7 +189,7 @@
 .reservation-card p { margin: 0.8rem 0; color: #526178; }
 
 @media (max-width: 900px) {
-  .app-grid, .demo-user-panel { grid-template-columns: 1fr; }
+  .app-grid, .account-panel { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .app-shell { padding: 1.5rem 0.8rem 3rem; }
@@ -198,5 +198,5 @@
   .section-caption { text-align: left; }
   .reservation-heading-actions { align-items: flex-start; flex-direction: column; gap: 0.5rem; }
   .resource-grid, .reservation-list { grid-template-columns: 1fr; }
-  .demo-user-controls { flex-direction: column; }
+  .account-controls { align-items: flex-start; flex-direction: column; }
 }

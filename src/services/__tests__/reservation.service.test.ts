@@ -8,13 +8,6 @@ const { ReservationModel } = reservationModelModule;
 const { ResourceModel } = resourceModelModule;
 
 type CreateResult = Awaited<ReturnType<typeof reservationService.createReservation>>;
-type ReservationRecord = InstanceType<typeof ReservationModel>;
-
-interface ConcurrentBookingObservation {
-  kinds: string[];
-  persisted: number;
-  reservations: ReservationRecord[];
-}
 
 const startTime: string = "2026-10-19T10:00:00.000Z";
 const endTime: string = "2026-10-19T11:00:00.000Z";
@@ -156,12 +149,12 @@ test("rejects a malformed resource ID before querying or saving", async (): Prom
   expect(await ReservationModel.countDocuments()).toBe(0);
 });
 
-test("currently saves a reservation for a nonexistent but valid resource ID", async (): Promise<void> => {
+test("rejects a nonexistent resource ID without persisting a reservation", async (): Promise<void> => {
   const nonexistentId: string = new mongoose.Types.ObjectId().toString();
   expect(await ResourceModel.exists({ _id: nonexistentId })).toBeNull();
-  const result = expectCreated(await reservationService.createReservation(booking({ resourceId: nonexistentId })));
-  expect(result.resourceId).toBe(nonexistentId);
-  expect(await ReservationModel.countDocuments()).toBe(1);
+  expect(await reservationService.createReservation(booking({ resourceId: nonexistentId })))
+    .toEqual({ kind: "resourceNotFound" });
+  expect(await ReservationModel.countDocuments()).toBe(0);
 });
 
 test("missing resourceId returns the service's invalid ID result", async (): Promise<void> => {
@@ -188,6 +181,9 @@ test("missing userId rejects with a Mongoose validation error", async (): Promis
   await expect(reservationService.createReservation(input as CreateReservationDTO))
     .rejects.toThrow(mongoose.Error.ValidationError);
   expect(await ReservationModel.countDocuments()).toBe(0);
+  const resource = await ResourceModel.findById(resourceId).select("+reservationVersion").exec();
+  expect(resource).not.toBeNull();
+  expect(resource?.reservationVersion).toBeUndefined();
 });
 
 test("blank userId rejects with a Mongoose validation error", async (): Promise<void> => {
@@ -198,7 +194,7 @@ test("blank userId rejects with a Mongoose validation error", async (): Promise<
 
 test("cancels a pending reservation and permits reuse of its original slot", async (): Promise<void> => {
   const existing = await seedReservation();
-  const cancelled = await reservationService.cancelReservation(existing.id);
+  const cancelled = await reservationService.cancelReservation(existing.id, existing.userId);
   expect(cancelled).toEqual({ kind: "cancelled", reservation: { ...existing, status: "CANCELLED" } });
   expect((await ReservationModel.findById(existing.id).exec())?.status).toBe("CANCELLED");
   expectCreated(await reservationService.createReservation(booking({ userId: "student-2" })));
@@ -207,22 +203,22 @@ test("cancels a pending reservation and permits reuse of its original slot", asy
 
 test("cancels a confirmed reservation", async (): Promise<void> => {
   const existing = await seedReservation("CONFIRMED");
-  expect(await reservationService.cancelReservation(existing.id))
+  expect(await reservationService.cancelReservation(existing.id, existing.userId))
     .toEqual({ kind: "cancelled", reservation: { ...existing, status: "CANCELLED" } });
 });
 
 test("cancelling an already cancelled reservation is idempotent", async (): Promise<void> => {
   const existing = await seedReservation("CANCELLED");
-  expect(await reservationService.cancelReservation(existing.id))
+  expect(await reservationService.cancelReservation(existing.id, existing.userId))
     .toEqual({ kind: "cancelled", reservation: existing });
-  expect(await reservationService.cancelReservation(existing.id))
+  expect(await reservationService.cancelReservation(existing.id, existing.userId))
     .toEqual({ kind: "cancelled", reservation: existing });
   expect(await ReservationModel.countDocuments()).toBe(1);
 });
 
 test("cancellation rejects malformed IDs and reports missing reservations", async (): Promise<void> => {
-  expect(await reservationService.cancelReservation("invalid-id")).toEqual({ kind: "invalid" });
-  expect(await reservationService.cancelReservation(new mongoose.Types.ObjectId().toString()))
+  expect(await reservationService.cancelReservation("invalid-id", "student-1")).toEqual({ kind: "invalid" });
+  expect(await reservationService.cancelReservation(new mongoose.Types.ObjectId().toString(), "student-1"))
     .toEqual({ kind: "notFound" });
 });
 
@@ -241,85 +237,49 @@ test("lists exact-user reservations across all three statuses", async (): Promis
   expect(await reservationService.getReservationsForUser("missing-user")).toEqual([]);
 });
 
-test("currently permits a booking when the resource is unavailable", async (): Promise<void> => {
+test("rejects unavailable resources without persisting a reservation", async (): Promise<void> => {
   await ResourceModel.findByIdAndUpdate(resourceId, { isAvailable: false }).exec();
-  expectCreated(await reservationService.createReservation(booking()));
-  expect(await ReservationModel.countDocuments()).toBe(1);
+  expect(await reservationService.createReservation(booking())).toEqual({ kind: "resourceUnavailable" });
+  expect(await ReservationModel.countDocuments()).toBe(0);
 });
 
-async function observeConcurrentBookings(): Promise<ConcurrentBookingObservation> {
-  let saveArrivals: number = 0;
-  let releaseSaves: (() => void) | undefined;
-  let rejectSaves: ((error: Error) => void) | undefined;
-  const saveGate: Promise<void> = new Promise<void>((resolve, reject): void => {
-    releaseSaves = resolve;
-    rejectSaves = reject;
+test("concurrent overlapping bookings commit exactly one active reservation", async (): Promise<void> => {
+  const results = await Promise.all([
+    reservationService.createReservation(booking({ userId: "student-1" })),
+    reservationService.createReservation(booking({ userId: "student-2" })),
+  ]);
+
+  expect(results.map((result: CreateResult): string => result.kind).sort()).toEqual(["conflict", "created"]);
+  const reservations = await ReservationModel.find({ resourceId }).exec();
+  expect(reservations).toHaveLength(1);
+  expect(reservations[0]).toMatchObject({ status: "PENDING", startTime: new Date(startTime), endTime: new Date(endTime) });
+  const winner = results.find((result: CreateResult): boolean => result.kind === "created");
+  expect(winner?.kind === "created" && winner.reservation.userId).toBe(reservations[0]?.userId);
+});
+
+test("concurrent adjacent bookings both commit without an overlap", async (): Promise<void> => {
+  const results = await Promise.all([
+    reservationService.createReservation(booking()),
+    reservationService.createReservation(booking({
+      userId: "student-2", startTime: endTime, endTime: "2026-10-19T12:00:00.000Z",
+    })),
+  ]);
+
+  expect(results.map((result: CreateResult): string => result.kind)).toEqual(["created", "created"]);
+  const reservations = await ReservationModel.find({ resourceId }).sort({ startTime: 1 }).exec();
+  expect(reservations).toHaveLength(2);
+  expect(reservations[0]?.endTime.getTime()).toBe(reservations[1]?.startTime.getTime());
+});
+
+test("concurrent bookings for separate resources can both commit", async (): Promise<void> => {
+  const other = await ResourceModel.create({
+    name: "Other room", type: "ROOM", location: "Library", isAvailable: true,
   });
-  void saveGate.catch((): void => {});
-  const realSave = ReservationModel.prototype.save as unknown as
-    (this: ReservationRecord) => Promise<ReservationRecord>;
-  const saveSpy = jest.spyOn(ReservationModel.prototype, "save");
-  const barrierTimeout: NodeJS.Timeout = setTimeout((): void => {
-    rejectSaves?.(new Error("Both reservation requests did not reach save() after their overlap checks."));
-  }, 30000);
-
-  try {
-    saveSpy.mockImplementation((async function (this: ReservationRecord): Promise<ReservationRecord> {
-      saveArrivals += 1;
-      if (saveArrivals === 2) {
-        releaseSaves?.();
-      }
-      await saveGate;
-      return realSave.call(this);
-    }) as typeof ReservationModel.prototype.save);
-
-    const settled = await Promise.allSettled([
-      reservationService.createReservation(booking({ userId: "student-1" })),
-      reservationService.createReservation(booking({ userId: "student-2" })),
-    ]);
-    const results: CreateResult[] = settled.map((result): CreateResult => {
-      if (result.status === "rejected") {
-        throw result.reason;
-      }
-      return result.value;
-    });
-    expect(saveArrivals).toBe(2);
-    const reservations: ReservationRecord[] = await ReservationModel.find({ resourceId }).exec();
-    return {
-      kinds: results.map((result: CreateResult): string => result.kind).sort(),
-      persisted: reservations.length,
-      reservations,
-    };
-  } finally {
-    clearTimeout(barrierTimeout);
-    releaseSaves?.();
-    saveSpy.mockRestore();
-  }
-}
-
-describe("documented concurrent-booking limitation", (): void => {
-  let observation: ConcurrentBookingObservation;
-
-  // Hook failures remain ordinary Jest failures, including database or barrier failures.
-  beforeEach(async (): Promise<void> => {
-    observation = await observeConcurrentBookings();
-  });
-
-  test("two requests can both succeed and persist overlapping reservations", (): void => {
-    expect({ kinds: observation.kinds, persisted: observation.persisted })
-      .toEqual({ kinds: ["created", "created"], persisted: 2 });
-    expect(observation.reservations.map((record: ReservationRecord): string => record.userId).sort())
-      .toEqual(["student-1", "student-2"]);
-    for (const record of observation.reservations) {
-      expect(record.resourceId.toString()).toBe(resourceId);
-      expect(record.startTime.toISOString()).toBe(startTime);
-      expect(record.endTime.toISOString()).toBe(endTime);
-      expect(record.status).toBe("PENDING");
-    }
-  });
-
-  test.failing("known limitation: simultaneous identical bookings should leave one reservation", (): void => {
-    expect({ kinds: observation.kinds, persisted: observation.persisted })
-      .toEqual({ kinds: ["conflict", "created"], persisted: 1 });
-  });
+  const results = await Promise.all([
+    reservationService.createReservation(booking()),
+    reservationService.createReservation(booking({ resourceId: other._id.toString() })),
+  ]);
+  expect(results.map((result: CreateResult): string => result.kind)).toEqual(["created", "created"]);
+  expect(await ReservationModel.countDocuments({ status: "PENDING", resourceId })).toBe(1);
+  expect(await ReservationModel.countDocuments({ status: "PENDING", resourceId: other._id })).toBe(1);
 });

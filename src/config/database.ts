@@ -14,6 +14,11 @@ function getMongoDbUri(): string {
 async function connectDatabase(): Promise<void> {
   const mongoDbUri: string = getMongoDbUri();
   await mongoose.connect(mongoDbUri);
+  const db = mongoose.connection.db;
+  const topology: { setName?: string; msg?: string } | undefined = await db?.admin().command({ hello: 1 });
+  if (!topology?.setName && topology?.msg !== "isdbgrid") {
+    throw new Error("Reservation transactions require a MongoDB replica set or sharded cluster.");
+  }
 }
 
-export = { connectDatabase, serverPort };
+export = { connectDatabase, disconnectDatabase: mongoose.disconnect.bind(mongoose), serverPort };

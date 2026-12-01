@@ -1,22 +1,24 @@
 import express = require("express");
+import type { Server } from "node:http";
 import databaseConfig = require("./config/database");
 import createApp = require("./createApp");
 
-const app: express.Express = createApp();
-
 async function startServer(): Promise<void> {
+  const app: express.Express = createApp();
   await databaseConfig.connectDatabase();
 
-  app.listen(databaseConfig.serverPort, (): void => {
-    console.log(`CampusHub API listening on port ${databaseConfig.serverPort}`);
+  await new Promise<void>((resolve, reject): void => {
+    const server: Server = app.listen(databaseConfig.serverPort);
+    server.once("error", reject);
+    server.once("listening", resolve);
   });
+  console.info(`CampusHub API listening on port ${databaseConfig.serverPort}`);
 }
 
-void startServer().catch((error: unknown): void => {
-  const message: string =
-    error instanceof Error ? error.message : "Unknown database startup error.";
-  console.error(`Failed to start CampusHub API: ${message}`);
+void startServer().catch(async (): Promise<void> => {
+  console.error("CampusHub startup failed. Check authentication settings, MongoDB topology and connectivity, and PORT.");
   process.exitCode = 1;
+  await databaseConfig.disconnectDatabase().catch((): void => {
+    console.error("CampusHub database cleanup failed.");
+  });
 });
-
-export = app;

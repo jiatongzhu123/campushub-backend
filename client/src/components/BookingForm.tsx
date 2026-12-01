@@ -1,21 +1,22 @@
 import { useState } from 'react'
 import type { ChangeEvent, FormEvent, ReactElement } from 'react'
 import { useCreateReservation } from '../hooks/useReservations'
-import type { CreateReservationDTO, Resource } from '../types/api'
+import type { AuthSession, CreateReservationDTO, Resource } from '../types/api'
 import { validateBookingWindow } from '../utils/bookingDateTime'
 import styles from '../App.module.css'
 
 export interface BookingFormProps {
   resource: Resource | null
-  userId: string
+  session: AuthSession | null
   onBookingSuccess: () => void
 }
 
-function BookingForm({ resource, userId, onBookingSuccess }: BookingFormProps): ReactElement {
+function BookingForm({ resource, session, onBookingSuccess }: BookingFormProps): ReactElement {
   const [startValue, setStartValue] = useState<string>('')
   const [endValue, setEndValue] = useState<string>('')
   const { isSubmitting, feedback, setFeedback, isSubmissionInProgress, submitReservation } =
     useCreateReservation({
+      accessToken: session?.accessToken,
       onSuccess: onBookingSuccess,
       onMountedSuccess: (): void => {
         setStartValue('')
@@ -44,8 +45,8 @@ function BookingForm({ resource, userId, onBookingSuccess }: BookingFormProps): 
       setFeedback({ kind: 'error', message: 'Select an available resource first.' })
       return
     }
-    if (userId.trim().length === 0) {
-      setFeedback({ kind: 'error', message: 'Enter a demo user ID before booking.' })
+    if (session === null) {
+      setFeedback({ kind: 'error', message: 'Sign in before booking.' })
       return
     }
 
@@ -57,7 +58,7 @@ function BookingForm({ resource, userId, onBookingSuccess }: BookingFormProps): 
 
     const payload: CreateReservationDTO = {
       resourceId: resource.id,
-      userId: userId.trim(),
+      userId: session.userId,
       ...timeResult.window,
     }
     await submitReservation(payload)
@@ -102,7 +103,7 @@ function BookingForm({ resource, userId, onBookingSuccess }: BookingFormProps): 
         <button
           type="submit"
           className={styles['primary-button']}
-          disabled={isSubmitting || resource === null || !resource.isAvailable || userId.trim().length === 0}
+          disabled={isSubmitting || resource === null || !resource.isAvailable || session === null}
         >
           {isSubmitting ? 'Creating booking…' : 'Request booking'}
         </button>

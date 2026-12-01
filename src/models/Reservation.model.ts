@@ -35,6 +35,9 @@ const reservationSchema: mongoose.Schema<ReservationDocument> =
     },
   });
 
+reservationSchema.index({ userId: 1, _id: 1 });
+reservationSchema.index({ resourceId: 1, status: 1, startTime: 1, endTime: 1 });
+
 const reservationModel: mongoose.Model<ReservationDocument> =
   mongoose.model<ReservationDocument>("Reservation", reservationSchema);
 

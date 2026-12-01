@@ -1,10 +1,12 @@
 import type { Request, Response } from "express";
 import resourceService = require("../services/resource.service");
 import HttpError = require("../errors/HttpError");
+import listPagination = require("./listPagination");
 import type {
   Resource,
   ResourceFilters,
   ResourceType,
+  ListPage,
 } from "../types/reservation";
 
 function isResourceType(value: unknown): value is ResourceType {
@@ -38,8 +40,9 @@ async function getResources(request: Request, response: Response): Promise<void>
     filters.isAvailable = isAvailable === "true";
   }
 
-  const resourceList: Resource[] = await resourceService.getResources(filters);
-  response.status(200).json(resourceList);
+  const page: ListPage | undefined = listPagination.readPage(request.query);
+  const resourceList: Resource[] = await resourceService.getResources(filters, page);
+  listPagination.sendList(response, resourceList, page);
 }
 
 export = { getResources };

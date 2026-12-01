@@ -1,9 +1,10 @@
 import resourceModelModule = require("../models/Resource.model");
-import type { Resource, ResourceFilters } from "../types/reservation";
+import mongoose = require("mongoose");
+import type { ListPage, Resource, ResourceFilters } from "../types/reservation";
 
 const { ResourceModel } = resourceModelModule;
 
-async function getResources(filters: ResourceFilters = {}): Promise<Resource[]> {
+async function getResources(filters: ResourceFilters = {}, page?: ListPage): Promise<Resource[]> {
   const query: ResourceFilters = {};
   if (filters.type !== undefined) {
     query.type = filters.type;
@@ -11,7 +12,14 @@ async function getResources(filters: ResourceFilters = {}): Promise<Resource[]> 
   if (filters.isAvailable !== undefined) {
     query.isAvailable = filters.isAvailable;
   }
-  const resourceDocuments = await ResourceModel.find(query).exec();
+  const resources = ResourceModel.find(query, null, { maxTimeMS: 5000 });
+  if (page !== undefined) {
+    if (page.after !== undefined) {
+      resources.where({ _id: { $gt: new mongoose.Types.ObjectId(page.after) } });
+    }
+    resources.sort({ _id: 1 }).limit(page.limit + 1);
+  }
+  const resourceDocuments = await resources.exec();
 
   return resourceDocuments.map(
     (resourceDocument): Resource => ({

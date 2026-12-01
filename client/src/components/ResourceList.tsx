@@ -40,9 +40,10 @@ function ResourceList({ selectedResourceId, onSelectResource }: ResourceListProp
 
   useEffect((): (() => void) => {
     let isCurrent: boolean = true
+    const controller = new AbortController()
 
     const type: ResourceType | undefined = filter === 'ALL' ? undefined : filter
-    void fetchResources(type)
+    void fetchResources(type, controller.signal)
       .then((result: Resource[]): void => {
         if (isCurrent) {
           setLoadResult({ requestKey, kind: 'success', resources: result })
@@ -60,6 +61,7 @@ function ResourceList({ selectedResourceId, onSelectResource }: ResourceListProp
 
     return (): void => {
       isCurrent = false
+      controller.abort()
     }
   }, [filter, requestKey])
 

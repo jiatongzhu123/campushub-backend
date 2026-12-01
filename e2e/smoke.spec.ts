@@ -3,9 +3,13 @@ import type { Page, Response } from "@playwright/test";
 
 test("React loads resources through the real API and isolated MongoDB", async ({ page }: { page: Page }): Promise<void> => {
   const resourcesResponsePromise: Promise<Response> = page.waitForResponse(
-    (response: Response): boolean =>
-      response.url() === "http://127.0.0.1:5173/api/v1/resources" &&
-      response.request().method() === "GET",
+    (response: Response): boolean => {
+      const url: URL = new URL(response.url());
+      return url.origin === "http://127.0.0.1:5173" &&
+        url.pathname === "/api/v1/resources" &&
+        url.searchParams.get("limit") === "100" &&
+        response.request().method() === "GET";
+    },
   );
 
   await page.goto("/");

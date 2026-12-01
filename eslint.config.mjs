@@ -1,5 +1,6 @@
 import js from "@eslint/js";
 import { defineConfig } from "eslint/config";
+import security from "eslint-plugin-security";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
@@ -14,7 +15,11 @@ export default defineConfig(
   },
   {
     files: ["src/**/*.ts", "shared/**/*.ts"],
-    extends: [js.configs.recommended, tseslint.configs.recommended],
+    extends: [
+      js.configs.recommended,
+      tseslint.configs.recommended,
+      security.configs.recommended,
+    ],
     rules: {
       // The backend uses TypeScript's import-equals syntax for CommonJS modules.
       "@typescript-eslint/no-require-imports": ["error", { allowAsImport: true }],

@@ -5,11 +5,13 @@ import express = require("express");
 import errorHandler = require("../middleware/errorHandler");
 import handleMalformedJson = require("../middleware/json-error.middleware");
 import resourceModelModule = require("../models/Resource.model");
-import reservationRouter = require("../routes/reservation.routes");
+import createApp = require("../createApp");
+import createAuthFixture = require("../test/authFixtures");
 import type { Resource, ResourceFilters } from "../types/reservation";
 
 const { ResourceModel } = resourceModelModule;
 const { mock, test } = nodeTest;
+const authFixture = createAuthFixture(["resource-reader"]);
 
 test("GET /api/v1/resources validates and combines filters", async (context: nodeTest.TestContext): Promise<void> => {
   const queries: ResourceFilters[] = [];
@@ -40,7 +42,8 @@ test("GET /api/v1/resources validates and combines filters", async (context: nod
   const findMock = mock.method(
     ResourceModel,
     "find",
-    ((query: ResourceFilters = {}) => {
+    ((query: ResourceFilters = {}, _projection: unknown, options: { maxTimeMS?: number }) => {
+      assert.equal(options.maxTimeMS, 5000);
       queries.push(query);
       return {
         exec: async (): Promise<typeof resourceDocuments> => {
@@ -59,9 +62,7 @@ test("GET /api/v1/resources validates and combines filters", async (context: nod
   );
   context.after((): void => findMock.mock.restore());
 
-  const app: express.Express = express();
-  app.use("/api/v1", reservationRouter);
-  app.use(errorHandler);
+  const app: express.Express = createApp(authFixture.configuration);
   const server: http.Server = await new Promise<http.Server>((resolve, reject): void => {
     const listeningServer: http.Server = app.listen(0, "127.0.0.1", (): void => {
       resolve(listeningServer);

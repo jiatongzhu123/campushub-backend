@@ -8,10 +8,12 @@ import createApp = require("../createApp");
 import errorHandler = require("../middleware/errorHandler");
 import fixtureController = require("./fixture.controller");
 import fixtureService = require("./fixture.service");
+import authService = require("../services/auth.service");
+import createAuthFixture = require("../test/authFixtures");
 
-const { MongoMemoryServer } = mongodbMemoryServer;
+const { MongoMemoryReplSet } = mongodbMemoryServer;
 const port: number = 3000;
-let mongoServer: InstanceType<typeof MongoMemoryServer> | undefined;
+let mongoServer: InstanceType<typeof MongoMemoryReplSet> | undefined;
 let apiServer: http.Server | undefined;
 let stopping: boolean = false;
 
@@ -69,6 +71,16 @@ async function start(): Promise<void> {
   if (runId === undefined || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId)) {
     throw new Error("A Playwright E2E run ID is required.");
   }
+  const password: string | undefined = process.env.CAMPUSHUB_E2E_PASSWORD;
+  if (password === undefined) {
+    throw new Error("A Playwright E2E password is required.");
+  }
+  const users: string[] = ["chromium", "firefox", "webkit"].flatMap(
+    (browser: string): string[] => [
+      "room-student-" + browser, "existing-printer-student-" + browser, "second-printer-student-" + browser,
+    ],
+  );
+  const fixture = createAuthFixture(users, await authService.hashPassword(password));
 
   const outputDir: string = path.resolve(__dirname, "../../test-results");
   const dbPath: string = path.join(outputDir, `mongo-${runId}`);
@@ -86,11 +98,11 @@ async function start(): Promise<void> {
     throw error;
   }
 
-  mongoServer = await MongoMemoryServer.create({ instance: { dbPath } });
+  mongoServer = await MongoMemoryReplSet.create({ instanceOpts: [{ dbPath }], replSet: { count: 1 } });
   const mongoUri: string = mongoServer.getUri("campushub_e2e");
   await mongoose.connect(mongoUri);
   await fixtureService.seedResources();
-  const app: express.Express = createApp();
+  const app: express.Express = createApp(fixture.configuration);
   app.delete("/__e2e/reservations", fixtureController.clearReservations);
   app.use(errorHandler);
   apiServer = await listen(app);

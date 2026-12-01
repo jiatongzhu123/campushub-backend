@@ -1,10 +1,10 @@
 import type { ReactElement } from 'react'
 import { useReservations } from '../hooks/useReservations'
-import type { Reservation, ReservationStatus } from '../types/api'
+import type { AuthSession, Reservation, ReservationStatus } from '../types/api'
 import styles from '../App.module.css'
 
 export interface UserReservationsProps {
-  userId: string
+  session: AuthSession | null
   refreshVersion: number
 }
 
@@ -15,7 +15,7 @@ function formatDateTime(value: string): string {
   })
 }
 
-function UserReservations({ userId, refreshVersion }: UserReservationsProps): ReactElement {
+function UserReservations({ session, refreshVersion }: UserReservationsProps): ReactElement {
   const {
     reservations,
     isLoading,
@@ -25,7 +25,7 @@ function UserReservations({ userId, refreshVersion }: UserReservationsProps): Re
     cancellingId,
     refresh: handleRetry,
     cancel: handleCancel,
-  } = useReservations({ userId, refreshVersion })
+  } = useReservations({ userId: session?.userId ?? '', accessToken: session?.accessToken, refreshVersion })
 
   const activeReservations: Reservation[] = reservations.filter(
     (reservation: Reservation): boolean => reservation.status !== 'CANCELLED',
@@ -69,9 +69,8 @@ function UserReservations({ userId, refreshVersion }: UserReservationsProps): Re
           <p className={styles.eyebrow}>Your schedule</p>
           <h2 id="reservations-heading">My Bookings</h2>
         </div>
-        {userId.length > 0 && (
+        {session !== null && (
           <div className={styles['reservation-heading-actions']}>
-            <p className={styles['section-caption']}>Demo user ID: {userId}</p>
             <button type="button" className={styles['text-button']} onClick={handleRetry} disabled={isLoading}>
               Refresh bookings
             </button>
@@ -79,7 +78,7 @@ function UserReservations({ userId, refreshVersion }: UserReservationsProps): Re
         )}
       </div>
 
-      {userId.length === 0 && <p className={styles['state-message']}>Enter a demo user ID above to view bookings.</p>}
+      {session === null && <p className={styles['state-message']}>Sign in to view your bookings.</p>}
       {isLoading && <p className={styles['state-message']} role="status">Loading bookings…</p>}
       {loadError !== null && (
         <div className={`${styles['state-message']} ${styles['state-error']}`} role="alert">
@@ -90,8 +89,8 @@ function UserReservations({ userId, refreshVersion }: UserReservationsProps): Re
       {actionError !== null && <p className={`${styles.feedback} ${styles['feedback-error']}`} role="alert">{actionError}</p>}
       {actionSuccess !== null && <p className={`${styles.feedback} ${styles['feedback-success']}`} role="status">{actionSuccess}</p>}
 
-      {!isLoading && loadError === null && userId.length > 0 && reservations.length === 0 && (
-        <p className={styles['state-message']}>No bookings found for this demo user ID.</p>
+      {!isLoading && loadError === null && session !== null && reservations.length === 0 && (
+        <p className={styles['state-message']}>You have no bookings.</p>
       )}
       {!isLoading && loadError === null && activeReservations.length > 0 && (
         <div className={styles['reservations-group']}>
