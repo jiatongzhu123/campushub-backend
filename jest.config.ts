@@ -4,9 +4,9 @@ const config: Config = {
   preset: "ts-jest",
   testEnvironment: "node",
   testMatch: [
-    "<rootDir>/src/test/**/*.test.ts",
-    "<rootDir>/src/services/__tests__/**/*.test.ts",
-    "<rootDir>/src/routes/__tests__/**/*.test.ts",
+    "**/src/test/**/*.test.ts",
+    "**/src/services/__tests__/**/*.test.ts",
+    "**/src/routes/__tests__/**/*.test.ts",
   ],
   setupFilesAfterEnv: ["<rootDir>/src/test/setup.ts"],
   testTimeout: 180000,
