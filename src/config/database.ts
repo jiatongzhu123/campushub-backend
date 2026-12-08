@@ -11,9 +11,9 @@ function getMongoDbUri(): string {
   return mongoDbUri;
 }
 
-async function connectDatabase(): Promise<void> {
+async function connectDatabase(options?: mongoose.ConnectOptions): Promise<void> {
   const mongoDbUri: string = getMongoDbUri();
-  await mongoose.connect(mongoDbUri);
+  await mongoose.connect(mongoDbUri, options);
   const db = mongoose.connection.db;
   const topology: { setName?: string; msg?: string } | undefined = await db?.admin().command({ hello: 1 });
   if (!topology?.setName && topology?.msg !== "isdbgrid") {

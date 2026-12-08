@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: campushub-lab11-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerContext: .
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: MONGODB_URI
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: CAMPUSHUB_JWT_KEY
+        generateValue: true
+      - key: CAMPUSHUB_JWT_ISSUER
+        value: campushub-lab11-production
+      - key: CAMPUSHUB_JWT_AUDIENCE
+        value: campushub-lab11-api
+      - key: CAMPUSHUB_AUTH_USERS
+        sync: false
+
+  - type: web
+    name: campushub-lab11-web
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerContext: .
+    dockerfilePath: ./client/Dockerfile
+    healthCheckPath: /
+    autoDeployTrigger: "off"
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: CAMPUSHUB_API_UPSTREAM
+        sync: false

@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.docker.json
+!src/
+!src/**
+!shared/types/api.d.ts
+
+src/**/__tests__/
+src/e2e/
+src/test/
+src/tests/
+**/.env*
+**/.npmrc

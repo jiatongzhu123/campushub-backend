@@ -1,0 +1,72 @@
+services:
+  backend:
+    build: .
+    image: campushub-backend
+    init: true
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "5000"
+    ports:
+      - "127.0.0.1:5000:5000"
+    networks: [default, data]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/v1/resources?limit=1').then(response => { if (!response.ok) process.exitCode = 1 }, () => { process.exitCode = 1 })"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    image: campushub-frontend
+    environment:
+      CAMPUSHUB_API_UPSTREAM: http://backend:5000
+    ports:
+      - "127.0.0.1:3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  db:
+    image: mongo:latest
+    command: ["mongod", "--replSet", "campushub", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:27017:27017"
+    networks: [data]
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      # Initialize only an unconfigured member and wait for primary election.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          const hello = db.adminCommand({hello: 1});
+          if (hello.setName === 'campushub' && hello.isWritablePrimary) quit(0);
+          if (hello.isreplicaset && !hello.setName) {
+            rs.initiate({_id: 'campushub', members: [{_id: 0, host: 'db:27017'}]});
+          }
+          quit(1);
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+
+networks:
+  data:
+
+volumes:
+  mongo_data:

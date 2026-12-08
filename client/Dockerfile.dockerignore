@@ -1,0 +1,14 @@
+**
+!client/package.json
+!client/package-lock.json
+!client/index.html
+!client/tsconfig*.json
+!client/vite.config.ts
+!client/nginx.conf.template
+!client/19-campus-upstream.envsh
+!client/src/
+!client/src/**
+!shared/types/api.d.ts
+
+**/.env*
+**/.npmrc

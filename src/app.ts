@@ -8,7 +8,7 @@ async function startServer(): Promise<void> {
   await databaseConfig.connectDatabase();
 
   await new Promise<void>((resolve, reject): void => {
-    const server: Server = app.listen(databaseConfig.serverPort);
+    const server: Server = app.listen(databaseConfig.serverPort, "0.0.0.0");
     server.once("error", reject);
     server.once("listening", resolve);
   });

@@ -55,6 +55,45 @@ test("application authentication configuration fails closed for an absent key", 
     .toThrow("CAMPUSHUB_JWT_KEY");
 });
 
+test("the configured frontend origin receives narrow CORS permissions without bypassing login", async (): Promise<void> => {
+  const origin = "https://campushub-frontend.example";
+  const crossOriginApp: Express = createApp(fixture.configuration, origin);
+  const route = `/api/v1/reservations/user/${accountA}`;
+  const preflight = await request(crossOriginApp).options(route).set("Origin", origin)
+    .set("Access-Control-Request-Method", "GET").set("Access-Control-Request-Headers", "authorization");
+  expect(preflight.status).toBe(204);
+  expect(preflight.get("access-control-allow-origin")).toBe(origin);
+  expect(preflight.get("access-control-allow-headers")).toBe("Authorization, Content-Type");
+  expect(preflight.get("access-control-allow-credentials")).toBeUndefined();
+  expect(preflight.get("vary")).toContain("Origin");
+
+  const unauthenticated = await request(crossOriginApp).get(route).set("Origin", origin);
+  expect(unauthenticated.status).toBe(401);
+  expect(unauthenticated.get("access-control-allow-origin")).toBe(origin);
+  expect(unauthenticated.get("access-control-expose-headers")).toBe("X-Next-Cursor");
+
+  const unsupported = await request(crossOriginApp).options(route).set("Origin", origin)
+    .set("Access-Control-Request-Method", "DELETE");
+  expect(unsupported.get("access-control-allow-origin")).toBeUndefined();
+
+  const untrustedOrigin = origin + ".example";
+  const rejected = await request(crossOriginApp).options(route).set("Origin", untrustedOrigin)
+    .set("Access-Control-Request-Method", "GET");
+  expect(rejected.get("access-control-allow-origin")).toBeUndefined();
+  const untrustedRead = await request(crossOriginApp).get("/api/v1/resources").set("Origin", untrustedOrigin);
+  expect(untrustedRead.status).toBe(200);
+  expect(untrustedRead.get("access-control-allow-origin")).toBeUndefined();
+});
+
+test("CORS stays disabled while the frontend origin is pending and rejects invalid settings", async (): Promise<void> => {
+  const pendingApp: Express = createApp(fixture.configuration, "pending");
+  const response = await request(pendingApp).get("/api/v1/health").set("Origin", "https://frontend.example");
+  expect(response.get("access-control-allow-origin")).toBeUndefined();
+  for (const invalid of ["*", "https://frontend.example/path", "http://frontend.example", "null"]) {
+    expect((): Express => createApp(fixture.configuration, invalid)).toThrow("CLIENT_ORIGIN");
+  }
+});
+
 test("authentication provisioning rejects malformed records and duplicate accounts", (): void => {
   const verifier = {
     userId: accountA,

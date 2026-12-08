@@ -4,6 +4,52 @@ CampusHub has an Express and Mongoose API at the repository root and a React, Ty
 
 Use Node.js 24 LTS with npm 11. CI uses Node.js 24. The packages have separate lockfiles and both use `npm ci`.
 
+## Run locally with Docker Compose
+
+Start Docker Desktop with Linux containers, or use Docker Engine with BuildKit and the Compose plugin. Run these commands from the repository root. Both images use the root build context so the frontend can import the shared API types.
+
+```powershell
+docker build -t campushub-backend .
+docker build -f client/Dockerfile -t campushub-frontend .
+```
+
+Use `.env.example` as the configuration reference. For a fresh setup, generate `.env` in PowerShell 7 with a local password of at least 12 characters. The file contains the signing key and password verifier. Retain it locally and use the same password to sign in as `compose-student`.
+
+```powershell
+if (Test-Path -LiteralPath .env) { throw 'A local .env already exists.' }
+$key = docker run --rm campushub-backend node -p "require('node:crypto').randomBytes(32).toString('base64')"
+if ($LASTEXITCODE -ne 0) { throw 'Could not generate the signing key.' }
+$verifier = Read-Host -Prompt 'Local account password' -MaskInput |
+  docker run --rm -i campushub-backend node dist/scripts/hash-password.js |
+  ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $verifier) { throw 'Could not generate the password verifier.' }
+$accounts = ConvertTo-Json -Compress -InputObject @(
+  @{ userId = 'compose-student'; salt = $verifier.salt; hash = $verifier.hash }
+)
+$databaseUri = [UriBuilder]::new('mongodb', 'db', 27017, 'campushub_local')
+$databaseUri.Query = 'replicaSet=campushub'
+@(
+  "MONGODB_URI=$($databaseUri.Uri.AbsoluteUri)"
+  "CAMPUSHUB_JWT_KEY=$key"
+  'CAMPUSHUB_JWT_ISSUER=campushub-local'
+  'CAMPUSHUB_JWT_AUDIENCE=campushub-api-local'
+  "CAMPUSHUB_AUTH_USERS='$accounts'"
+) | Set-Content -LiteralPath .env -Encoding utf8
+```
+
+To change the local account password later, run the masked prompt and regenerate `$accounts`, update `CAMPUSHUB_AUTH_USERS` in `.env`, then rerun `docker compose up -d` to apply it. Keep all Compose credentials local.
+
+```powershell
+docker compose config --quiet
+docker compose up --build -d --wait
+docker compose ps
+docker compose exec -T db mongosh --quiet campushub_local --eval 'db.resources.updateOne({name:"Local study room"},{$setOnInsert:{type:"ROOM",location:"Library",isAvailable:true}},{upsert:true})'
+```
+
+Open `http://127.0.0.1:3000/` and sign in to book the room. The API health endpoint is `http://127.0.0.1:5000/api/v1/health`. Compose waits for MongoDB to elect a primary and for the API to read from it before starting the frontend. The `mongo_data` volume keeps resources and reservations across container recreation. `docker compose stop` stops the stack and retains its data.
+
+The React bundle uses relative API URLs and needs no Vite environment variables for Compose. Compose sets the frontend's runtime `CAMPUSHUB_API_UPSTREAM` to the backend service on its Docker network and reads backend settings from `.env`. Only the local host can reach the published ports, including the development MongoDB on `127.0.0.1:27017`, which runs without database authentication. Use the Docker stack only for local development and keep the app accounts separate from production accounts. For the cloud configuration, see [deployment setup](docs/deployment.md).
+
 ## Run locally
 
 Set `MONGODB_URI` in the backend process environment to a MongoDB replica set or sharded cluster. Booking uses a transaction that locks the selected resource while checking the interval and inserting the reservation. A single-node replica set is sufficient for local development. The optional `PORT` variable defaults to `3000`. Set environment variables in the shell or deployment secret store. Keep the URI and authentication material out of Git.

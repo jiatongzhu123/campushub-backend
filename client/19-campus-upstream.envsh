@@ -1,0 +1,29 @@
+#!/bin/sh
+
+case "$CAMPUSHUB_API_UPSTREAM" in
+    pending|http://*|https://*) ;;
+    *) CAMPUSHUB_API_UPSTREAM="http://$CAMPUSHUB_API_UPSTREAM" ;;
+esac
+
+case "$CAMPUSHUB_API_UPSTREAM" in
+    *[!a-zA-Z0-9.:/-]*) exit 1 ;;
+esac
+if [ "$CAMPUSHUB_API_UPSTREAM" != pending ] &&
+    ! printf '%s\n' "$CAMPUSHUB_API_UPSTREAM" | grep -Eq '^https?://[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:[0-9]{1,5})?$'; then
+    echo 'CAMPUSHUB_API_UPSTREAM must be an HTTP(S) origin.' >&2
+    exit 1
+fi
+export CAMPUSHUB_API_UPSTREAM
+
+case "$PORT" in
+    ''|*[!0-9]*) exit 1 ;;
+esac
+if [ "${#PORT}" -gt 5 ] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo 'PORT must be between 1 and 65535.' >&2
+    exit 1
+fi
+
+if [ -z "${NGINX_LOCAL_RESOLVERS:-}" ]; then
+    echo 'No DNS resolver was found in the container.' >&2
+    exit 1
+fi
