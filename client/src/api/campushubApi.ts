@@ -4,6 +4,7 @@ import type {
   CreateReservationDTO,
   Reservation,
   Resource,
+  ResourceType,
 } from '../types/api'
 
 const API_PREFIX = '/api/v1'
@@ -99,7 +100,7 @@ async function fetchList<T>(path: string, query: URLSearchParams, options?: Requ
   }
 }
 
-export async function fetchResources(type?: string, signal?: AbortSignal): Promise<Resource[]> {
+export async function fetchResources(type?: ResourceType, signal?: AbortSignal): Promise<Resource[]> {
   return fetchList<Resource>('/resources', new URLSearchParams(type === undefined ? {} : { type }), signal === undefined ? undefined : { signal })
 }
 

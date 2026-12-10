@@ -68,11 +68,11 @@ async function start(): Promise<void> {
   // Never use a developer or CI MongoDB URI for browser tests.
   delete process.env.MONGODB_URI;
   const runId: string | undefined = process.env.CAMPUSHUB_E2E_RUN_ID;
-  if (runId === undefined || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId)) {
+  if (runId === undefined || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId)) {
     throw new Error("A Playwright E2E run ID is required.");
   }
   const password: string | undefined = process.env.CAMPUSHUB_E2E_PASSWORD;
-  if (password === undefined) {
+  if (typeof password !== "string") {
     throw new Error("A Playwright E2E password is required.");
   }
   const users: string[] = ["chromium", "firefox", "webkit"].flatMap(

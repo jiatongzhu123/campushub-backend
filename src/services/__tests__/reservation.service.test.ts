@@ -121,6 +121,10 @@ for (const [label, value] of [
   ["non-date text", "not-a-date"],
   ["invalid month", "2026-13-19T10:00:00Z"],
   ["invalid ISO hour", "2026-10-19T25:00:00Z"],
+  ["missing timezone", "2026-10-19T10:00:00"],
+  ["out-of-range timezone offset", "2026-10-19T10:00:00+24:00"],
+  ["malformed fractional seconds", "2026-10-19T10:00:00..1Z"],
+  ["invalid century leap day", "1900-02-29T10:00:00Z"],
 ] as const) {
   test(`rejects ${label} in startTime`, async (): Promise<void> => {
     expect(await reservationService.createReservation(booking({ startTime: value })))
@@ -135,12 +139,38 @@ test("rejects an invalid endTime date string", async (): Promise<void> => {
   expect(await ReservationModel.countDocuments()).toBe(0);
 });
 
-test("the direct service currently normalizes a calendar-invalid ISO timestamp rejected by HTTP validation", async (): Promise<void> => {
-  const result = expectCreated(await reservationService.createReservation(booking({
+test("the direct service rejects an impossible calendar date instead of normalizing it", async (): Promise<void> => {
+  const result = await reservationService.createReservation(booking({
     startTime: "2026-02-30T10:00:00Z",
     endTime: "2026-03-02T11:00:00Z",
+  }));
+  expect(result).toEqual({ kind: "invalid", reason: "INVALID_TIME_RANGE" });
+  expect(await ReservationModel.countDocuments()).toBe(0);
+});
+
+test("the direct service rejects an impossible end date before comparing the instants", async (): Promise<void> => {
+  expect(await reservationService.createReservation(booking({
+    startTime: "2100-02-28T09:00:00Z",
+    endTime: "2100-02-29T10:00:00-03:00",
+  }))).toEqual({ kind: "invalid", reason: "INVALID_TIME_RANGE" });
+  expect(await ReservationModel.countDocuments()).toBe(0);
+});
+
+test("the direct service compares instants when valid leap-day times have different offsets", async (): Promise<void> => {
+  const result = expectCreated(await reservationService.createReservation(booking({
+    startTime: "2028-02-29T10:00:00+05:30",
+    endTime: "2028-02-29T08:15:00+03:30",
   })));
-  expect(result.startTime).toBe("2026-03-02T10:00:00.000Z");
+  expect(result.startTime).toBe("2028-02-29T04:30:00.000Z");
+  expect(result.endTime).toBe("2028-02-29T04:45:00.000Z");
+});
+
+test("the direct service rejects an end time that looks later locally but represents an earlier instant", async (): Promise<void> => {
+  expect(await reservationService.createReservation(booking({
+    startTime: "2028-02-29T10:00:00+02:00",
+    endTime: "2028-02-29T11:30:00+04:00",
+  }))).toEqual({ kind: "invalid", reason: "INVALID_TIME_RANGE" });
+  expect(await ReservationModel.countDocuments()).toBe(0);
 });
 
 test("rejects a malformed resource ID before querying or saving", async (): Promise<void> => {
@@ -167,8 +197,9 @@ test("missing resourceId returns the service's invalid ID result", async (): Pro
 
 for (const field of ["startTime", "endTime"] as const) {
   test(`missing ${field} returns the service's invalid time result`, async (): Promise<void> => {
-    const input: Partial<CreateReservationDTO> = booking();
-    delete input[field];
+    const { startTime, endTime, ...details } = booking();
+    const input: Partial<CreateReservationDTO> =
+      field === "startTime" ? { ...details, endTime } : { ...details, startTime };
     expect(await reservationService.createReservation(input as CreateReservationDTO))
       .toEqual({ kind: "invalid", reason: "INVALID_TIME_RANGE" });
     expect(await ReservationModel.countDocuments()).toBe(0);

@@ -5,8 +5,41 @@ info:
   description: API for managing campus resources and time-slotted reservations.
 servers:
   - url: http://localhost:3000/api/v1
+    description: Local Node API
+  - url: https://campushub-lab11-api-h0r8.onrender.com/api/v1
+    description: Production API on Render
 security: []
 paths:
+  /health:
+    get:
+      summary: Check API health
+      operationId: getHealth
+      responses:
+        '200':
+          description: The API is responding.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+        '400':
+          description: Unexpected query or body fields, or a malformed request body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedBodyEncoding'
+        '500':
+          $ref: '#/components/responses/UnexpectedError'
+
   /auth/login:
     post:
       summary: Sign in with a provisioned account
@@ -111,11 +144,15 @@ paths:
                 items:
                   $ref: '#/components/schemas/Resource'
         '400':
-          description: Invalid or unexpected query parameter or repeated scalar filter.
+          description: Invalid query, repeated scalar filter, or invalid request body.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedBodyEncoding'
         '500':
           description: Unexpected server error.
           content:
@@ -211,7 +248,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/Reservation'
         '400':
-          description: Invalid user ID, invalid URL encoding, or invalid pagination parameters.
+          description: Invalid user ID, URL encoding, pagination parameters, or request body.
           content:
             application/json:
               schema:
@@ -220,6 +257,10 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedBodyEncoding'
         '500':
           description: Unexpected server error.
           content:
@@ -254,7 +295,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Reservation'
         '400':
-          description: Invalid reservation ID.
+          description: Invalid reservation ID, URL encoding, or request body.
           content:
             application/json:
               schema:
@@ -267,6 +308,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedBodyEncoding'
         '500':
           description: Unexpected server error.
           content:
@@ -294,7 +339,7 @@ components:
     ListAfter:
       name: after
       in: query
-      description: Use the preceding X-Next-Cursor value with the same filters and limit.
+      description: Requires limit. Use the preceding X-Next-Cursor value with the same filters and limit.
       schema:
         type: string
         pattern: '^[0-9a-f]{24}$'
@@ -401,14 +446,17 @@ components:
     Reservation:
       type: object
       required:
+        - id
         - resourceId
         - userId
         - startTime
         - endTime
+        - status
       properties:
         id:
           type: string
           description: ID assigned by the server when the reservation is created.
+          pattern: '^[0-9a-f]{24}$'
           readOnly: true
         resourceId:
           type: string

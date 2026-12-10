@@ -68,7 +68,13 @@ async function seedReservation(
 test("GET /api/v1/health returns the registered health response", async (): Promise<void> => {
   const response = await request(app).get("/api/v1/health");
   expect(response.status).toBe(200);
+  expect(response.headers["content-type"]).toMatch(/application\/json/);
   expect(response.body as unknown).toEqual({ status: "ok" });
+});
+
+test("GET /api/v1/health returns a JSON validation error for unexpected query fields", async (): Promise<void> => {
+  const response = await request(app).get("/api/v1/health").query({ extra: "value" });
+  expectError(response, 400, "VALIDATION_ERROR", "Unexpected field in request query.");
 });
 
 test("POST /reservations creates and persists a pending reservation", async (): Promise<void> => {
@@ -84,6 +90,22 @@ test("POST /reservations creates and persists a pending reservation", async (): 
   expect(persisted?.resourceId.toString()).toBe(resourceId);
   expect(persisted?.userId).toBe("student-1");
   expect(persisted?.status).toBe("PENDING");
+});
+
+test("POST preserves leap-day timestamps with explicit offsets and serializes them in UTC", async (): Promise<void> => {
+  const response = await postReservation().send(booking({
+    startTime: "2000-02-29T10:00:00.123456+05:30",
+    endTime: "2000-02-29T00:15:00-04:30",
+  }));
+  expect(response.status).toBe(201);
+  expect(response.body as unknown).toEqual({
+    id: expect.stringMatching(/^[0-9a-f]{24}$/),
+    resourceId,
+    userId: "student-1",
+    startTime: "2000-02-29T04:30:00.123Z",
+    endTime: "2000-02-29T04:45:00.000Z",
+    status: "PENDING",
+  });
 });
 
 for (const scenario of [
@@ -151,8 +173,9 @@ test("POST returns 400 for an invalid resource ID", async (): Promise<void> => {
 
 for (const field of ["resourceId", "userId", "startTime", "endTime"] as const) {
   test(`POST returns 400 when ${field} is missing`, async (): Promise<void> => {
-    const body = booking();
-    delete body[field];
+    const body = Object.fromEntries(
+      Object.entries(booking()).filter(([name]: [string, unknown]): boolean => name !== field),
+    );
     const response = await postReservation().send(body);
     expectError(response, 400, "VALIDATION_ERROR", "resourceId, userId, startTime, and endTime must be non-empty strings.");
     expect(await ReservationModel.countDocuments()).toBe(0);
@@ -187,6 +210,8 @@ for (const scenario of [
   { name: "non-date text", startTime: "not-a-date" },
   { name: "missing timezone", startTime: "2026-10-19T10:00:00" },
   { name: "invalid calendar date", startTime: "2026-02-30T10:00:00Z" },
+  { name: "invalid century leap day", startTime: "2100-02-29T10:00:00+05:30" },
+  { name: "excessively long timestamp", startTime: "2028-02-29T10:00:00." + "1".repeat(44) + "Z" },
   { name: "invalid hour", startTime: "2026-10-19T25:00:00Z" },
   { name: "invalid month", startTime: "2026-13-19T10:00:00Z" },
 ]) {

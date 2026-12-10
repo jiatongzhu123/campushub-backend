@@ -5,9 +5,7 @@ import auth = require("../middleware/auth");
 import securityEvents = require("../middleware/securityEvents");
 import type { ListPage, Reservation } from "../types/reservation";
 import listPagination = require("./listPagination");
-
-const dateTimePattern: RegExp =
-  /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+import parseReservationDateTime = require("../utils/parseReservationDateTime");
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -15,23 +13,6 @@ function isNonEmptyString(value: unknown): value is string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isValidDateTime(value: string): boolean {
-  if (value.length > 64) {
-    return false;
-  }
-  const calendarDate: string | undefined = dateTimePattern.exec(value)?.[1];
-  if (calendarDate === undefined) {
-    return false;
-  }
-
-  const dateAtMidnight: Date = new Date(`${calendarDate}T00:00:00Z`);
-  return (
-    !Number.isNaN(dateAtMidnight.getTime()) &&
-    dateAtMidnight.toISOString().slice(0, 10) === calendarDate &&
-    !Number.isNaN(Date.parse(value))
-  );
 }
 
 async function createReservation(request: Request, response: Response): Promise<void> {
@@ -54,7 +35,7 @@ async function createReservation(request: Request, response: Response): Promise<
     );
   }
 
-  if (!isValidDateTime(startTime) || !isValidDateTime(endTime)) {
+  if (parseReservationDateTime(startTime) === null || parseReservationDateTime(endTime) === null) {
     throw new HttpError(
       400,
       "VALIDATION_ERROR",

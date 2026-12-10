@@ -2,6 +2,7 @@ import mongoose = require("mongoose");
 import reservationModelModule = require("../models/Reservation.model");
 import resourceModelModule = require("../models/Resource.model");
 import type { CreateReservationDTO, ListPage, Reservation } from "../types/reservation";
+import parseReservationDateTime = require("../utils/parseReservationDateTime");
 
 const { ReservationModel } = reservationModelModule;
 const { ResourceModel } = resourceModelModule;
@@ -27,13 +28,9 @@ async function createReservation(
     return { kind: "invalid", reason: "INVALID_RESOURCE_ID" };
   }
 
-  const startTime: Date = new Date(input.startTime);
-  const endTime: Date = new Date(input.endTime);
-  if (
-    Number.isNaN(startTime.getTime()) ||
-    Number.isNaN(endTime.getTime()) ||
-    endTime.getTime() <= startTime.getTime()
-  ) {
+  const startTime: Date | null = parseReservationDateTime(input.startTime);
+  const endTime: Date | null = parseReservationDateTime(input.endTime);
+  if (startTime === null || endTime === null || endTime.getTime() <= startTime.getTime()) {
     return { kind: "invalid", reason: "INVALID_TIME_RANGE" };
   }
 

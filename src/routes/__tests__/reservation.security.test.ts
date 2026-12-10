@@ -188,7 +188,7 @@ function signedHeader(options: jwt.SignOptions, signingKey: Buffer = key, claims
 function damagedHeader(): string {
   const valid: string = fixture.authorization(accountA);
   const signatureStart: number = valid.lastIndexOf(".") + 1;
-  return valid.slice(0, signatureStart) + (valid[signatureStart] === "A" ? "B" : "A") + valid.slice(signatureStart + 1);
+  return valid.slice(0, signatureStart) + (valid.charAt(signatureStart) === "A" ? "B" : "A") + valid.slice(signatureStart + 1);
 }
 
 const tokenOptions: jwt.SignOptions = { subject: accountA, expiresIn: 900 };
