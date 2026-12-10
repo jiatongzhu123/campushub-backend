@@ -1,9 +1,12 @@
-import type { Request, Response } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import fixtureService = require("./fixture.service");
 
-async function clearReservations(_request: Request, response: Response): Promise<void> {
-  await fixtureService.clearReservations();
-  response.status(204).end();
+function resetScenario(resetApp: () => void): RequestHandler {
+  return async (_request: Request, response: Response): Promise<void> => {
+    await fixtureService.clearReservations();
+    resetApp();
+    response.status(204).end();
+  };
 }
 
-export = { clearReservations };
+export = { resetScenario };

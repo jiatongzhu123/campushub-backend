@@ -164,6 +164,57 @@ test("student reserves an available study room", async ({ page, request }: Brows
   await expect(bookings.getByText("CANCELLED", { exact: true })).toBeVisible();
 });
 
+test("student cancellation persists and releases the same booking slot", async ({ page, request }: BrowserFixtures, testInfo: TestInfo): Promise<void> => {
+  const resource: Resource = await resourceByName(request, namesForProject(testInfo).room);
+  const userId: string = "room-student-" + testInfo.project.name;
+  const window: BookingWindow = await tomorrowWindow(page, 10);
+  const booking = { resourceId: resource.id, userId, startTime: window.startTime, endTime: window.endTime };
+
+  await page.goto("/");
+  const session: AuthSession = await enterUser(page, userId);
+  const headers = { Authorization: "Bearer " + session.accessToken };
+  const seededResponse: APIResponse = await request.post("/api/v1/reservations", { data: booking, headers });
+  expect(seededResponse.status()).toBe(201);
+  const seeded: ReservationResponse = (await seededResponse.json()) as ReservationResponse;
+
+  const bookings = page.getByRole("region", { name: "My Bookings" });
+  await bookings.getByRole("button", { name: "Refresh bookings" }).click();
+  const pendingCard = bookings.getByRole("listitem").filter({ hasText: "Resource ID: " + resource.id });
+  await expect(pendingCard.getByText("PENDING", { exact: true })).toBeVisible();
+  const cancelPath: string = "/api/v1/reservations/" + seeded.id + "/cancel";
+  const [cancelResponse] = await Promise.all([
+    page.waitForResponse((response: Response): boolean =>
+      new URL(response.url()).pathname === cancelPath && response.request().method() === "PATCH"),
+    pendingCard.getByRole("button", { name: "Cancel reservation" }).click(),
+  ]);
+  expect(cancelResponse.status()).toBe(200);
+  expect(await cancelResponse.json()).toMatchObject({ id: seeded.id, status: "CANCELLED" });
+  await expect(bookings.getByRole("status").filter({
+    hasText: "Reservation cancelled successfully.",
+  })).toBeVisible();
+  await expect(bookings.getByRole("heading", { name: "Active bookings" })).toHaveCount(0);
+
+  await page.reload();
+  const renewedSession: AuthSession = await enterUser(page, userId);
+  await expect(bookings.getByRole("heading", { name: "Cancelled bookings" })).toBeVisible();
+  await expect(bookings.getByText("CANCELLED", { exact: true })).toBeVisible();
+  await expect(bookings.getByRole("button", { name: "Cancel reservation" })).toHaveCount(0);
+  expect(await reservationsForUser(request, renewedSession)).toEqual([
+    expect.objectContaining({ id: seeded.id, status: "CANCELLED" }),
+  ]);
+
+  const rebookedResponse: APIResponse = await request.post("/api/v1/reservations", {
+    data: booking, headers: { Authorization: "Bearer " + renewedSession.accessToken },
+  });
+  expect(rebookedResponse.status()).toBe(201);
+  const rebooked: ReservationResponse = (await rebookedResponse.json()) as ReservationResponse;
+  expect(rebooked.id).not.toBe(seeded.id);
+  expect(rebooked).toMatchObject({ ...booking, status: "PENDING" });
+  await bookings.getByRole("button", { name: "Refresh bookings" }).click();
+  await expect(bookings.getByText("PENDING", { exact: true })).toBeVisible();
+  await expect(bookings.getByText("CANCELLED", { exact: true })).toBeVisible();
+});
+
 test("student receives a double-booking conflict for a 3D printer", async ({ page, request }: BrowserFixtures, testInfo: TestInfo): Promise<void> => {
   const resource: Resource = await resourceByName(request, namesForProject(testInfo).printer);
   const existingUserId: string = `existing-printer-student-${testInfo.project.name}`;

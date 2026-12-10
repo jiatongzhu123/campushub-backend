@@ -102,10 +102,18 @@ async function start(): Promise<void> {
   const mongoUri: string = mongoServer.getUri("campushub_e2e");
   await mongoose.connect(mongoUri);
   await fixtureService.seedResources();
-  const app: express.Express = createApp(fixture.configuration);
-  app.delete("/__e2e/reservations", fixtureController.clearReservations);
-  app.use(errorHandler);
-  apiServer = await listen(app);
+  let app: express.Express = createApp(fixture.configuration);
+  const harness: express.Express = express();
+  harness.disable("x-powered-by");
+  harness.delete("/__e2e/reservations", fixtureController.resetScenario((): void => {
+    // Each scenario starts with the real login limiter in its initial state.
+    app = createApp(fixture.configuration);
+  }));
+  harness.use((request: express.Request, response: express.Response, next: express.NextFunction): void => {
+    app(request, response, next);
+  });
+  harness.use(errorHandler);
+  apiServer = await listen(harness);
   console.log(`CampusHub E2E API listening on http://127.0.0.1:${port}`);
 }
 
