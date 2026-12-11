@@ -9,9 +9,12 @@
     "start": "node dist/app.js",
     "auth:hash-password": "node dist/scripts/hash-password.js",
     "lint": "eslint \"src/**/*.ts\" \"shared/**/*.ts\"",
-    "test": "npm run test:jest && npm run test:legacy",
+    "test": "npm run test:backend && npm run test:frontend && npm run test:e2e",
+    "test:backend": "npm run test:coverage && npm run test:legacy",
+    "test:frontend": "npm run test:node --prefix client && npm run test:coverage --prefix client",
     "test:legacy": "npm run build && node --test --test-isolation=none --test-concurrency=1 dist/tests/resource.test.js dist/tests/reservation.test.js dist/tests/cancellation.test.js",
     "test:jest": "jest --config jest.config.ts --runInBand",
+    "test:coverage": "npm run test:jest -- --coverage",
     "test:e2e": "playwright test"
   },
   "keywords": [],
@@ -45,7 +48,8 @@
   },
   "config": {
     "mongodbMemoryServer": {
-      "version": "8.0.40"
+      "version": "8.0.40",
+      "runtimeDownload": false
     }
   },
   "overrides": {

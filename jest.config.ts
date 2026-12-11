@@ -11,16 +11,20 @@ const config: Config = {
   setupFilesAfterEnv: ["<rootDir>/src/test/setup.ts"],
   testTimeout: 180000,
   collectCoverageFrom: [
-    "<rootDir>/src/services/**/*.ts",
-    "<rootDir>/src/controllers/**/*.ts",
-    "!<rootDir>/src/**/__tests__/**",
-    "!<rootDir>/src/**/*.test.ts",
-    "!<rootDir>/src/**/*.d.ts",
+    "src/**/*.ts",
+    "!src/**/*.d.ts",
+    "!src/**/*.test.ts",
+    "!src/test/**",
+    "!src/tests/**",
+    "!src/e2e/**",
   ],
   coverageProvider: "v8",
+  coverageReporters: ["text", "json-summary", "json", "lcov", "clover"],
   coverageThreshold: {
-    // Jest's Config type requires global; the directory gates are enforced below.
+    // Jest excludes separately gated paths from its global group. This path covers
+    // every collected file, including those checked by the two directory gates.
     global: {},
+    "./src/": { statements: 81, branches: 81, functions: 81, lines: 81 },
     "./src/services/": { statements: 90, branches: 90 },
     "./src/controllers/": { statements: 90, branches: 90 },
   },

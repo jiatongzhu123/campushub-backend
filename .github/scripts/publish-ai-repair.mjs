@@ -202,7 +202,7 @@ export async function publishRepair({ cwd, expectedHead, prNumber, runId, token,
     `Repair summary: Copilot generated a source-only change to address the reservation Jest failure. ` +
     `The exact logic change is visible in this PR's diff.\n\n` +
     `Source file modified: \`${approvedPath}\`.\n\n` +
-    `Verification: the auto-fix job passed patch validation, lint, Jest and legacy tests via \`npm test\`, and \`npm run build\` before this PR was published.\n\n` +
+    `Verification: the auto-fix job passed patch validation, lint, Jest and legacy tests via \`npm run test:jest\` and \`npm run test:legacy\`, and \`npm run build\` before this PR was published.\n\n` +
     `## Human-in-the-Loop Audit Log\n\nPending human review. The generated diff and test results must be inspected before accepting or merging this repair.\n`;
   const created = await api("POST", `/repos/${repository}/pulls`, {
     title: `fix: automated reservation repair for PR #${prNumber}`,

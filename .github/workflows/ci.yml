@@ -23,43 +23,78 @@ jobs:
       - name: Set up Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '24.23.0'
 
-      - name: Install dependencies
+      - name: Install backend dependencies
         run: npm ci
 
-      - name: Lint
+      - name: Install frontend dependencies
+        run: npm ci --prefix client
+
+      - name: Install Playwright browsers and system dependencies
+        run: npm exec -- playwright install --with-deps chromium firefox webkit
+
+      - name: Lint backend
         run: npm run lint
+
+      - name: Lint frontend
+        run: npm run lint --prefix client
+
+      - name: Type-check frontend tests
+        run: npm run test:types --prefix client
 
       - name: Verify patch-validator fixtures on Ubuntu
         run: node --test --test-isolation=none .github/scripts/validate-ai-patch.test.mjs
 
-      - name: Run Jest and capture diagnostics
-        id: jest_diagnostic
+      - name: Run all tests and enforce coverage
+        id: test_gate
         shell: bash
+        env:
+          FORCE_COLOR: '0'
         run: |
           set -o pipefail
-          npm run test:jest 2>&1 | tee "$RUNNER_TEMP/test-results.log"
+          npm test 2>&1 | tee "$RUNNER_TEMP/test-results.log"
+
+      - name: Record Jest failure state
+        id: jest_state
+        if: ${{ always() }}
+        shell: bash
+        env:
+          TEST_OUTCOME: ${{ steps.test_gate.outcome }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/test-results.log"
+          failed=false
+          if [[ "$TEST_OUTCOME" == 'failure' && -s "$log" ]] &&
+              grep -Eq '^FAIL[[:space:]]+[^[:space:]]' "$log" &&
+              grep -Eq '^Test Suites:.*[0-9]+ failed([,[:space:]]|$)' "$log"; then
+            failed=true
+          fi
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
 
       - name: Upload failing Jest log
-        if: ${{ failure() && steps.jest_diagnostic.outcome == 'failure' }}
+        if: ${{ failure() && steps.jest_state.outputs.failed == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: jest-failure-log
           path: ${{ runner.temp }}/test-results.log
           if-no-files-found: error
 
-      - name: Test
-        run: npm test
+      - name: Upload coverage summaries
+        if: ${{ steps.test_gate.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-summaries
+          path: |
+            coverage/coverage-summary.json
+            client/coverage/coverage-summary.json
+          if-no-files-found: error
 
       - name: Build backend
         run: npm run build
 
-      - name: Record Jest failure state
-        id: jest_state
-        if: ${{ always() }}
-        shell: bash
-        run: echo "failed=${{ steps.jest_diagnostic.outcome == 'failure' }}" >> "$GITHUB_OUTPUT"
+      - name: Build frontend
+        run: npm run build --prefix client
 
   security:
     name: Security (${{ matrix.package }})
@@ -84,7 +119,7 @@ jobs:
       - name: Set up Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: '24.23.0'
 
       - name: Install dependencies
         run: npm ci
@@ -116,17 +151,67 @@ jobs:
           }
           NODE
 
-      - name: Lint frontend
-        if: matrix.package == 'frontend'
-        run: npm run lint
+  containers:
+    name: Production images and Compose
+    runs-on: ubuntu-24.04
+    env:
+      COMPOSE_PROJECT_NAME: campushub-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Test frontend
-        if: matrix.package == 'frontend'
-        run: npm test
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.23.0'
 
-      - name: Build frontend
-        if: matrix.package == 'frontend'
-        run: npm run build
+      - name: Build production images
+        run: |
+          docker build --pull -t campushub-backend .
+          docker build --pull -f client/Dockerfile -t campushub-frontend .
+
+      - name: Provision isolated Compose environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test ! -e .env
+          password=$(node -p "require('node:crypto').randomBytes(24).toString('base64')")
+          verifier=$(printf '%s\n' "$password" |
+            docker run --rm --network none -i campushub-backend node dist/scripts/hash-password.js)
+          CAMPUSHUB_CI_VERIFIER="$verifier" node <<'NODE' > .env
+          const { randomBytes } = require('node:crypto');
+          const { salt, hash } = JSON.parse(process.env.CAMPUSHUB_CI_VERIFIER);
+          const users = JSON.stringify([{ userId: 'compose-ci', salt, hash }]);
+          console.log('MONGODB_URI=mongodb://db:27017/campushub_ci?replicaSet=campushub');
+          console.log('CAMPUSHUB_JWT_KEY=' + randomBytes(32).toString('base64'));
+          console.log('CAMPUSHUB_JWT_ISSUER=campushub-ci');
+          console.log('CAMPUSHUB_JWT_AUDIENCE=campushub-api-ci');
+          console.log("CAMPUSHUB_AUTH_USERS='" + users + "'");
+          NODE
+
+      - name: Start and verify isolated Compose stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose config --quiet
+          docker compose up --no-build --detach --wait --wait-timeout 180
+          docker compose ps
+          docker compose exec -T backend node -e 'console.log(process.version, process.env.NODE_ENV, process.getuid()); if (process.version !== "v24.23.0" || process.env.NODE_ENV !== "production" || process.getuid() === 0) process.exitCode = 1'
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:3000/
+          curl --fail --silent --show-error http://127.0.0.1:5000/api/v1/health
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/v1/health
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/v1/resources?limit=1
+
+      - name: Stop isolated Compose stack
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          if [[ -f .env ]]; then
+            docker compose stop
+          fi
 
   auto-fix:
     needs: ci
@@ -225,7 +310,7 @@ jobs:
         run: npm run lint
 
       - name: Test repaired source
-        run: npm test
+        run: npm run test:jest && npm run test:legacy
 
       - name: Build repaired source
         run: npm run build

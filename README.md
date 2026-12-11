@@ -2,11 +2,13 @@
 
 CampusHub has an Express and Mongoose API at the repository root and a React, TypeScript, and Vite client in `client/`.
 
-Use Node.js 24 LTS with npm 11. CI uses Node.js 24. The packages have separate lockfiles and both use `npm ci`.
+Use Node.js 24 LTS (24.15.0 or later on the 24.x line) with npm 11. The packages have separate lockfiles and both use `npm ci`.
 
 ## Run locally with Docker Compose
 
 Start Docker Desktop with Linux containers, or use Docker Engine with BuildKit and the Compose plugin. Run these commands from the repository root. Both images use the root build context so the frontend can import the shared API types.
+
+The API build and runtime and the frontend build use the same pinned Node.js 24.23.0 Alpine image. The API runs with production dependencies as the image's `node` user. Nginx serves the built frontend.
 
 ```powershell
 docker build -t campushub-backend .
@@ -118,9 +120,7 @@ The client lists resources with type filters. Sign in with a provisioned account
 
 Request schemas accept known scalar fields only. The API rejects unexpected keys, nested objects or arrays in scalar fields, and repeated scalar query parameters. JSON bodies are limited to 16 KiB. The JSON parser resolves duplicate object-member names before schema validation.
 
-Run `npm test`, `npm run lint`, and `npm run build` at the root. `npm test` runs Jest and Supertest through `npm run test:jest`, followed by the Node test runner through `npm run test:legacy`. Jest starts its own one-node MongoDB replica set and can download its MongoDB binary on the first run. Use `npm run test:jest -- --coverage` for the existing controller and service coverage gates. Run `npm test`, `npm run lint`, and `npm run build` in `client/` for frontend checks.
-
-If the test MongoDB download is slow and a compatible `mongod` is already installed, set `MONGOMS_SYSTEM_BINARY` to the executable path before the root install and test commands. The test harness still starts its own isolated database.
+Follow [the test setup](#run-the-test-suite) before running root `npm test`. Run `npm run lint` and `npm run build` in each package, and `npm run test:types --prefix client` to check frontend test types.
 
 ### Security scans
 
@@ -134,16 +134,22 @@ npm audit --json --omit=dev --offline=false --loglevel=http
 
 From the root, `npm run lint` runs the ESLint security rules. To save machine-readable results, use `npm run lint -- --format json --output-file <path-outside-the-repository>`. The workflow audits both lockfiles on pushes and pull requests targeting `main`. The audit job requires a successful response from the public npm registry and fails for high or critical findings.
 
-## Browser E2E checks
+## Run the test suite
 
 From a fresh clone, run these commands at the repository root. The client has its own `package-lock.json`, so installing root dependencies does not install the frontend dependencies.
 
-```powershell
+```text
 npm ci
 npm ci --prefix client
-npx playwright install chromium firefox webkit
-npm run test:e2e
+npm exec -- playwright install chromium firefox webkit
+npm test
 ```
+
+On supported Linux hosts, use `npm exec -- playwright install --with-deps chromium firefox webkit` to install the browser system dependencies as well. Root `npm ci` provisions the pinned MongoDB 8.0.40 test binary. If that download fails, rerun `npm rebuild mongodb-memory-server`, or set `MONGOMS_SYSTEM_BINARY` to a compatible local `mongod` executable before installing and testing. The test harness starts its own isolated replica set.
+
+Root `npm test` runs backend Jest with coverage, backend legacy Node tests, frontend Node tests, frontend Vitest with coverage, then Playwright in all three browsers. To run a subset, use `npm run test:backend`, `npm run test:frontend`, or `npm run test:e2e`. Use `npm run test:jest` for Jest alone, `npm run test:coverage` for backend coverage, and `npm run test:coverage --prefix client` for frontend coverage. The coverage gates require 81% on every backend metric and 85% on every frontend metric. JSON summaries are in `coverage/coverage-summary.json` and `client/coverage/coverage-summary.json`.
+
+### Browser E2E checks
 
 Playwright builds and starts the Express app on `127.0.0.1:3000`, starts Vite on `127.0.0.1:5173`, and checks the app in Chromium, Firefox, and WebKit. Both ports must be free.
 
