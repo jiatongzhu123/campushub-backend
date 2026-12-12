@@ -1,6 +1,6 @@
 # Prompt Trajectory Report
 
-CampusHub is a full stack application for finding campus resources and managing reservations. This report traces how its repository rules changed and how those rules, task instructions, and verification shaped two features. The reflection is a first-person draft for student review.
+CampusHub is a full stack application for finding campus resources and managing reservations. This report traces how its repository rules changed and how those rules, task instructions, and verification shaped two features.
 
 ## 1. Context Rules Evolution
 

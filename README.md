@@ -278,4 +278,4 @@ The [Prompt Trajectory Report](docs/prompt-trajectory-report.md) covers the evol
 
 ### Screencast
 
-**Pending recording and publication.** The public link to the five-minute walkthrough will appear here.
+[Watch the CampusHub Lab 12 screencast](https://youtu.be/E1g3fJ7J6Qo). The walkthrough demonstrates the live reservation workflow, agent steering, and CI and local tests.
